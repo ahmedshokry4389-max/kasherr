@@ -518,22 +518,42 @@ export function appendEvent(m,e,verify){
   if(['sale','buy','count','waste','refund','party','product','productStatus'].includes(e.type))reindex(m)
   return m
 }
+// Cash paid to a supplier leaves the drawer. The statement shows that
+// payment as positive and a cash refund from the supplier as negative.
+function partyMovement(row,supplier){
+  const value=row.type==='refund'?-row.sum:row.type==='payment'?0:row.sum
+  const paid=supplier?-row.cash:row.cash
+  return {value,paid,change:value-paid}
+}
+export function supplierTotals(journal,people){
+  const totals=new Map()
+  for(const row of journal){
+    if(!row.party||people.get(row.party)?.kind!=='supplier')continue
+    const {value,paid}=partyMovement(row,true)
+    const t=totals.get(row.party)||{purchases:0,paid:0}
+    t.purchases+=value
+    t.paid+=paid
+    totals.set(row.party,t)
+  }
+  return totals
+}
 // Keep ledger order for events with the same timestamp. Compute balances
 // before paging, including any debt or advance preceding the selected dates.
-export function customerStatement(journal,key,from='',to=''){
-  const entries=[],rows=journal.filter(r=>key&&r.party===key&&['sale','payment','refund'].includes(r.type))
-  let opening=0,balance=0,netSales=0,netCash=0
+export function partyStatement(journal,person,from='',to=''){
+  const supplier=person.kind==='supplier',kind=supplier?'buy':'sale'
+  const entries=[],rows=journal.filter(r=>person.key&&r.party===person.key&&
+    (r.type===kind||r.type==='payment'||r.type==='refund'&&r.kind===kind))
+  let opening=0,balance=0,netTotal=0,netCash=0
   for(const row of rows.sort((a,b)=>a.time-b.time)){
     if(to&&row.date>to)continue
-    const sale=row.type==='sale'?row.sum:row.type==='refund'?-row.sum:0
-    const change=sale-row.cash
+    const {value,paid,change}=partyMovement(row,supplier)
     balance+=change
     if(from&&row.date<from){opening=balance;continue}
-    netSales+=sale
-    netCash+=row.cash
+    netTotal+=value
+    netCash+=paid
     entries.push({row,change,balance})
   }
-  return {opening,balance,netSales,netCash,entries:entries.reverse()}
+  return {opening,balance,netTotal,netCash,entries:entries.reverse()}
 }
 export function stats(rows){
   const out={sale:0,buy:0,profit:0,expense:0}
