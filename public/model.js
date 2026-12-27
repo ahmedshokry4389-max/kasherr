@@ -518,6 +518,23 @@ export function appendEvent(m,e,verify){
   if(['sale','buy','count','waste','refund','party','product','productStatus'].includes(e.type))reindex(m)
   return m
 }
+// Keep ledger order for events with the same timestamp. Compute balances
+// before paging, including any debt or advance preceding the selected dates.
+export function customerStatement(journal,key,from='',to=''){
+  const entries=[],rows=journal.filter(r=>key&&r.party===key&&['sale','payment','refund'].includes(r.type))
+  let opening=0,balance=0,netSales=0,netCash=0
+  for(const row of rows.sort((a,b)=>a.time-b.time)){
+    if(to&&row.date>to)continue
+    const sale=row.type==='sale'?row.sum:row.type==='refund'?-row.sum:0
+    const change=sale-row.cash
+    balance+=change
+    if(from&&row.date<from){opening=balance;continue}
+    netSales+=sale
+    netCash+=row.cash
+    entries.push({row,change,balance})
+  }
+  return {opening,balance,netSales,netCash,entries:entries.reverse()}
+}
 export function stats(rows){
   const out={sale:0,buy:0,profit:0,expense:0}
   for(const r of rows){

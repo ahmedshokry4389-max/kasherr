@@ -1,7 +1,7 @@
 import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
 import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
-import {stamp,uid,day,refundQuote,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validQty,fractional,cartonEntry} from './model.js'
+import {stamp,uid,day,refundQuote,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validQty,fractional,cartonEntry,customerStatement} from './model.js'
 import * as db from './storage.js'
 import {art} from './art.js'
 import {icons} from './icons.js'
@@ -334,11 +334,60 @@ function productStatusDialog(p,archive){
   <input type="hidden" name="rev" value="${esc(p.statusRev||p.id)}">
   <input type="hidden" name="archived" value="${archive}">`,'productStatus',archive?'تأكيد الحذف':'استرجاع الصنف')
 }
+let historyView=null
 function peopleTable(){
- return table(['الاسم','الهاتف','الرصيد المستحق',''],m.parties.filter(p=>p.kind===kind()&&found(p)).map(p=>[btn('statement',esc(p.name),'','link',p.key),esc(p.phone)||'—',p.advance?pill('رصيد مقدم '+cash(p.advance),'orange'):cash(p.balance),ib('party','pencil','تعديل',p.key)+(p.balance>0&&has(p.kind==='customer'?'collect':'settle')?btn('pay','سداد','','link',p.key):'')]))
+ return table(['الاسم','الهاتف','الرصيد المستحق',''],m.parties.filter(p=>p.kind===kind()&&found(p)).map(p=>[
+  btn('statement',esc(p.name),'','link',p.key),esc(p.phone)||'—',
+  p.advance?pill('رصيد مقدم '+cash(p.advance),'orange'):cash(p.balance),
+  '<div class="tools">'+(p.kind==='customer'?btn('statement','سجل التعاملات','receipt','link',p.key):'')+
+   (p.balance>0&&has(p.kind==='customer'?'collect':'settle')?btn('pay','سداد','','link',p.key):'')+ib('party','pencil','تعديل',p.key)+'</div>'
+ ]))
+}
+function historyCustomer(){
+ if(view!=='customers'||!historyView||!has('customers'))return null
+ const customer=m.people.get(historyView.key)
+ return customer?.kind==='customer'?customer:null
+}
+const debtLabel=value=>value<0?'مقدم '+cash(-value):cash(value)
+function historyResults(customer){
+ const {from,to}=historyView
+ if(from&&to&&from>to)return '<p class="pad error" role="alert">تاريخ البداية بعد تاريخ النهاية. راجع الفترة.</p>'
+ const {entries,opening,netSales,netCash,balance}=customerStatement(m.journal,customer.key,from,to)
+ const size=50,pages=Math.ceil(entries.length/size)
+ const page=Math.max(0,Math.min(historyView.page,pages-1))
+ historyView.page=page
+ const visible=printingReport?entries:entries.slice(page*size,(page+1)*size)
+ const totals=[['رصيد أول المدة',debtLabel(opening)],['صافي المبيعات',cash(netSales)],['صافي المقبوض',cash(netCash)],['رصيد آخر المدة',debtLabel(balance)]]
+ const summary='<div class="historyTotals">'+totals.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('')+'</div>'
+ const period=from||to?[from?'من '+from:'',to?'حتى '+to:''].filter(Boolean).join(' '):'كل التواريخ'
+ const headings=['التاريخ والوقت','الحركة','القيمة','النقدية','تغيّر الدين','الرصيد بعدها','الموظف']
+ const rows=visible.map(({row:r,change,balance})=>{
+   const name=r.type==='sale'?(onCredit(r)?'بيع آجل':'بيع نقدي'):r.type==='payment'?'سداد':'مرتجع بيع'
+   const color=r.type==='sale'?'blue':r.type==='payment'?'green':'red'
+   return [
+    `<bdi>${esc(r.date)}</bdi><small>${time(r.time)}</small>`,
+    pill(name,color)+btn('receipt','<bdi>#'+esc(short(r.id))+'</bdi>','','link',r.id),
+    cash(r.sum),r.cash?cash(Math.abs(r.cash))+'<small>'+(r.cash<0?'مردود':'مقبوض')+'</small>':'—',
+    change?pill('<bdi dir="ltr">'+(change>0?'+':'−')+money(Math.abs(change))+'</bdi>',change>0?'orange':'green'):'—',
+    debtLabel(balance),esc(r.operator)
+   ]
+ })
+ const paging=printingReport||pages<2?'':`<div class="tools pad">${page?btn('historyPage','الأحدث','','btn ghost',page-1):''} صفحة ${page+1} من ${pages} ${page+1<pages?btn('historyPage','الأقدم','','btn ghost',page+1):''}</div>`
+ return summary+`<div class="card historyRows"><div class="panelHead"><h2>سجل التعاملات ${pill(entries.length)}</h2><span>${esc(period)}</span></div>
+  ${rows.length?table(headings,rows):empty('لا توجد تعاملات لهذا العميل في الفترة المحددة')}${paging}</div>`
+}
+function historyPage(customer){
+ const actions=btn('historyBack','العملاء','users','btn ghost')+btn('print','طباعة الكشف','printer','btn ghost')+
+  (customer.balance>0&&has('collect')?btn('pay','سداد','banknote','btn primary',customer.key):'')
+ const sub=[printingReport?esc(m.shop.name):'',customer.phone?'<bdi>'+esc(customer.phone)+'</bdi>':''].filter(Boolean).join(' · ')
+ return `<section class="customerHistory">${heading('كشف حساب · '+esc(customer.name),sub,actions)}
+  <div class="tools dates">${field('من تاريخ','historyFrom',historyView.from,'date')}${field('إلى تاريخ','historyTo',historyView.to,'date')}${btn('historyReset','كل التواريخ','','link')}</div>
+  <div id="historyResults">${historyResults(customer)}</div></section>`
 }
 function people(){
- return heading(nav[view][0],'اضغط على الاسم لعرض كشف الحساب',btn('party',kind()==='customer'?'إضافة عميل':'إضافة مورد','plus','btn primary'))+`<div class="card"><div class="pad">${finder('بحث بالاسم أو الهاتف')}</div><div id="results">${peopleTable()}</div></div>`
+ const customer=historyCustomer()
+ if(customer)return historyPage(customer)
+ return heading(nav[view][0],view==='customers'?'اضغط على اسم العميل لعرض سجل التعاملات':'اضغط على الاسم لعرض كشف الحساب',btn('party',kind()==='customer'?'إضافة عميل':'إضافة مورد','plus','btn primary'))+`<div class="card"><div class="pad">${finder('بحث بالاسم أو الهاتف')}</div><div id="results" class="${view==='customers'?'customerList':''}">${peopleTable()}</div></div>`
 }
 let reportPage=0,printingReport=false
 function reports(){
@@ -799,6 +848,7 @@ function receipt(id){
 // so a long invoice can continue on later pages with repeated table headers.
 let printCopy,previousTitle
 window.addEventListener('beforeprint',()=>{
+ if(!modal.open&&!locked()&&historyCustomer()){printingReport=true;main.innerHTML=historyPage(historyCustomer());return}
  if(view==='reports'&&!modal.open&&!locked()){printingReport=true;main.innerHTML=reports();return}
  const invoice=$('#modal[open] .invoice')
  if(!invoice||printCopy)return
@@ -902,6 +952,7 @@ function help(){
  <h2>الكراتين والقطع</h2><p>عند إضافة صنف اختَر قطعة أو كرتونة. للكرتونة أدخل عدد القطع فيها والأسعار والرصيد وحد التنبيه بالكراتين. راجع حساب القطعة قبل الحفظ. عند التعديل يمكنك تعديل أسعار القطعة والكرتونة بشكل مستقل. في المشتريات حدّد عدد القطع أو عدد الكراتين لكل إضافة، حتى عند مسح الباركود. في المبيعات يضيف المسح الصنف بالوحدة المختارة، ولو عنده باركودان يضيف كل باركود الوحدة الخاصة به.</p>
  <h2>الأصناف والبيع</h2><p>أضف الأصناف ورصيد البداية في المخزون. اضغط «مسح باركود» لاستخدام الكاميرا، أو استخدم قارئ الباركود المضبوط على Enter. الصنف المسجّل يدخل الفاتورة تلقائيًا. الباركود الجديد يفتح إضافة صنف لو عندك الصلاحية. تقدر تمسح باركود القطعة والكرتونة من الزر بجوار كل حقل. عدّل الكمية أو سعر الوحدة داخل الفاتورة.</p>
  <h2>البيع الآجل والتحصيل</h2><p>اختر «آجل» في فاتورة البيع وحدّد العميل. عند إتمام البيع اترك المدفوع صفرًا أو أدخل الدفعة المقدمة. راجع المتبقي قبل الحفظ. للتحصيل لاحقًا افتح «العملاء» واضغط «سداد» بجوار العميل. البيع الآجل وتحصيل الديون لهما صلاحيتان منفصلتان.</p>
+ <h2>سجل تعاملات العميل</h2><p>من «العملاء» اضغط اسم العميل لمراجعة مشترياته وسداداته ومرتجعاته والرصيد بعد كل حركة. حدّد التواريخ لطباعة كشف الفترة أو اضغط رقم الحركة لعرض تفاصيلها. اختَر اسم العميل عند البيع النقدي أيضًا عشان تظهر الفاتورة في سجله.</p>
  <h2>المشتريات والحسابات</h2><p>تُحسب تكلفة البيع والتالف من الدفعات حسب تاريخ الصلاحية، مع توزيع تكلفة الكرتونة على القطع. يُعرض آخر سعر شراء في بطاقة الصنف. اضغط على اسم العميل أو المورد لمراجعة الحركات. تُخصم المصروفات من الربح، وسداد الديون يغيّر الرصيد فقط.</p>
  <h2>حماية الحساب</h2><p>بعد تفعيل الأدمن الرئيسي، أنشئ رمز الاسترجاع من الإعدادات واحتفظ به في مكان آمن خارج المتصفح. زر نسيت كلمة مرور الأدمن يظهر بعد تفعيل الرمز.</p>
   <h2>العمل دون إنترنت</h2><p>افتح البرنامج مرة وأنت متصل على كل جهاز. بعد ربط الأجهزة اترك البرنامج مفتوحًا ليزامن الحركات كل ١٥ ثانية. راجع الأرصدة السالبة لو اتباعت نفس الكمية على جهازين، واستخدم الجرد لتصحيحها بعد المزامنة. عند تعديل بيانات الصنف على جهازين تسري آخر نسخة وصلت للخادم.</p>
@@ -938,6 +989,10 @@ function refresh(changed){
      if(!cart().every(availableLine)||$('#basket .line.danger'))$('#basket').innerHTML=basket()
    }
    else if(view==='stock'||view==='counts')$('#results').innerHTML=stockTable()
+   else if(historyCustomer()&&$('#historyResults')){
+     if(editing)$('#historyResults').innerHTML=historyResults(historyCustomer())
+     else render()
+   }
    else if(view==='customers'||view==='suppliers')$('#results').innerHTML=peopleTable()
  }
  syncStatus()
@@ -948,7 +1003,7 @@ function go(next,f=''){
  modal.close()
  document.body.classList.remove('open')
  if(!allowed(next))return toast('تحتاج إلى صلاحيات المدير')
- view=next;reportPage=0;query='';category='';filter=f
+ view=next;historyView=null;reportPage=0;query='';category='';filter=f
  render()
  window.scrollTo(0,0)
  if(isPos()&&innerWidth>850)$('#query').focus()
@@ -968,6 +1023,7 @@ function showError(e){
  }else toast(msg)
 }
 function mayAct(a,id){
+ if(['historyPage','historyBack','historyReset'].includes(a))return !!historyCustomer()
  if(a==='payment')return isSale()&&has('sale')&&(id==='cash'||has('credit'))
  if(a==='scan')return id?has('product'):scanView()&&has(view)
  if(['go','menu','close','print','profile','logout','sync','receipt'].includes(a))return true
@@ -1046,7 +1102,15 @@ async function action(a,id){
  case 'count':return dialog('جرد '+esc(p.name),`<input name="id" type="hidden" value="${esc(id)}"><input name="before" type="hidden" value="${p.stock}"><p>الرصيد المسجل ${quantityLabel(p.stock,p.unit)}</p>`+number('الكمية الفعلية','after',Math.max(0,qty(p.stock)),fractional(p.unit)?'.001':1),'count','تسجيل الجرد')
  case 'party':return dialog((id?'تعديل ':'إضافة ')+(kind()==='customer'?'عميل':'مورد'),`<input type="hidden" name="id" value="${esc(id)}"><div class="stack">${field('الاسم','name',person?.name,'text','required autofocus')+field('رقم الهاتف','phone',person?.phone,'tel')}</div>`,'party')
  case 'pay':return dialog('سداد · '+esc(person.name),`<input type="hidden" name="id" value="${esc(id)}"><p>المستحق ${cash(person.balance)}</p>`+number('قيمة السداد','amount',person.balance/100,'.01','.01'),'pay')
- case 'statement':return dialog('كشف حساب · '+esc(person.name),`<p>${person.advance?'رصيد مقدم '+cash(person.advance):'الرصيد الحالي '+cash(person.balance)}</p>`+invoiceTable(m.journal.filter(r=>r.party===id)))
+ case 'statement':
+  if(person.kind==='customer'&&view==='customers'){
+   historyView={key:id,from:'',to:'',page:0}
+   render();window.scrollTo(0,0);return
+  }
+  return dialog('كشف حساب · '+esc(person.name),`<p>${person.advance?'رصيد مقدم '+cash(person.advance):'الرصيد الحالي '+cash(person.balance)}</p>`+invoiceTable(m.journal.filter(r=>r.party===id)))
+ case 'historyBack':historyView=null;render();window.scrollTo(0,0);return
+ case 'historyReset':historyView={key:historyView.key,from:'',to:'',page:0};return render()
+ case 'historyPage':historyView.page=+id;render();window.scrollTo(0,0);return
  case 'expense':return dialog('مصروف جديد',`<div class="stack">${field('البند','name','','text','required autofocus')+number('قيمة المصروف','amount','','.01','.01')}</div>`,'expense')
  case 'receipt':return receipt(id)
  case 'tier':return changeTier(id==='wholesale')
@@ -1140,6 +1204,12 @@ document.addEventListener('change',async e=>{
   if(el.name==='profile')applyProfile(el.form,el.value)
   if(el.name==='right')changeRight(el)
   if(el.id==='range'){range=+el.value;render()}
+  if((el.name==='historyFrom'||el.name==='historyTo')&&historyCustomer()){
+   historyView[el.name==='historyFrom'?'from':'to']=el.value
+   historyView.page=0
+   $('#historyResults').innerHTML=historyResults(historyCustomer())
+   return
+  }
   if(el.id==='filter'||el.name==='from'||el.name==='to')reportPage=0
    if(el.id==='filter'){filter=el.value;render()}
   if(el.name==='from'){reportStart=el.value;render()}
@@ -1375,7 +1445,7 @@ function resetSession(){
  carts.sale=[];carts.buy=[]
  cartonMode.sale=false;cartonMode.buy=false
  parties.sale='';parties.buy=''
- view='home';query='';category='';filter=''
+ view='home';historyView=null;query='';category='';filter=''
  document.body.classList.remove('open')
  modal.close()
  modal.replaceChildren()
