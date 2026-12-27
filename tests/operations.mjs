@@ -63,6 +63,7 @@ async function login(index){
 try{
  const manager=await device()
  await nav('stock');await button('edit')
+ await p.selectOption('dialog [name=unit]','قطعة')
  for(const [n,v] of Object.entries({name:'قهوة',open:5,price:20,cost:10,code:951}))await fill(n,v)
  await submit();await done()
  await nav('customers');await button('party');await fill('name','منى');await submit();await done()

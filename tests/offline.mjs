@@ -60,10 +60,13 @@ async function sell(p){
 }
 try{
  const a=await device()
- await nav(a,'stock')
- await click(a,'[data-a=edit]')
- for(const [name,v] of Object.entries({name:'برتقال',unit:'كجم',code:'901',open:'1',cost:'15',price:'20'}))await a.fill('dialog [name='+name+']',v)
- await submit(a)
+ // Existing weight-based items must still sync and sell fractionally.
+ await a.evaluate(async()=>{
+   const db=await import('/storage.js')
+   const {stamp,uid}=await import('/model.js')
+   await db.add(stamp('product',{key:uid(),name:'برتقال',category:'فاكهة',unit:'كجم',code:'901',open:1000,min:0,cost:1500,price:2000}))
+   await db.sync(()=>{})
+ })
  await stockIs(a,1000)
  const b=await device()
  await stockIs(b,1000)
@@ -120,9 +123,11 @@ try{
  assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await nav(b,'settings')
  await stockIs(b,500)
- const downloading=b.waitForEvent('download')
- await click(b,'[data-a=backup]')
- const path=await (await downloading).path()
+ const [download]=await Promise.all([
+   b.waitForEvent('download',{timeout:30000}),
+   b.locator('[data-a=backup]').click({timeout:30000})
+ ])
+ const path=await download.path()
  const c=await browser.newPage()
  await c.goto(url)
  await c.waitForSelector('.metric')

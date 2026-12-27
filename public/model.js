@@ -39,7 +39,24 @@ export const cashTypes=['sale','buy','payment','expense','refund']
 const str=x=>typeof x==='string'&&x.trim().length>0&&x.length<=150
 const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e12
 const packSize=n=>Number.isSafeInteger(n)&&n>=2&&n<=1000000
+// Enter whole cartons once. The inventory, warning threshold and sales lines
+// always use individual pieces, while the original carton prices stay exact.
+export function cartonEntry({packSize:size,packCost,packPrice,packWholesale,open,min}){
+  if(!packSize(size))throw Error('حدّد عدد القطع في الكرتونة، قطعتين على الأقل')
+  if(!num(packCost)||!num(packPrice)||packWholesale!=null&&!num(packWholesale))throw Error('راجع أسعار الكرتونة')
+  if(!num(open)||!num(min)||!num(open*size)||!num(min*size)||open%1000||min%1000)throw Error('أدخل رصيد البداية وحد التنبيه بأعداد صحيحة من الكراتين')
+  if(!Number.isSafeInteger(packCost*(open/1000)))throw Error('قيمة رصيد البداية كبيرة جدًا')
+  return {unit:'قطعة',entryUnit:'كرتونة',open:open*size,min:min*size,cost:Math.round(packCost/size),
+    price:Math.round(packPrice/size),wholesale:packWholesale==null?null:Math.round(packWholesale/size)}
+}
 function validPackaging(p){
+  if(p.entryUnit==='كرتونة'){
+    if(!packSize(p.packSize)||p.open%p.packSize||p.min%p.packSize)return false
+    try{
+      const fields=cartonEntry({...p,open:p.open/p.packSize,min:p.min/p.packSize})
+      if(!Object.entries(fields).every(([k,v])=>p[k]===v))return false
+    }catch{return false}
+  }
   if(p.wholesale!=null&&!num(p.wholesale)||p.packWholesale!=null&&!num(p.packWholesale)||!validDate(p.expiry))return false
   if(p.packSize===undefined)return p.packWholesale==null&&p.packPrice==null&&p.packCost==null&&!p.packCode
   return packSize(p.packSize)&&p.unit!=='كرتونة'&&
@@ -245,7 +262,10 @@ function product(m,e){
     }
   }
   for(const c of [p.code,p.packCode])if(c)m.codes.set(c,p.key)
-  if(!prev)receive(p,{qty:e.open,value:lineTotal(e.cost,e.open),expiry:e.expiry||'',source:e.id})
+  if(!prev){
+    const value=e.entryUnit==='كرتونة'?e.packCost*(e.open/(1000*e.packSize)):lineTotal(e.cost,e.open)
+    receive(p,{qty:e.open,value,expiry:e.expiry||'',source:e.id})
+  }
   else{
     if(prev.cost!==p.cost)for(const l of p.lots)l.value=lineTotal(p.cost,l.qty)
     if(e.expiry!==undefined&&prev.expiry!==e.expiry)for(const l of p.lots)if(l.source===prev.opening)l.expiry=e.expiry||''

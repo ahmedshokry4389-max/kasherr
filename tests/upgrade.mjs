@@ -33,6 +33,7 @@ try{
  await p.addInitScript(()=>localStorage.mode='live')
  await p.goto(url)
  await nav('stock');await action('edit')
+ await p.selectOption('dialog [name=unit]','قطعة')
  await fill({name:'عصير',open:26,cost:10,price:30,wholesale:22,packSize:12,packPrice:300,packWholesale:200,expiry:'2024-01-01'})
  await save();await done()
  await nav('sale')

@@ -318,6 +318,14 @@ nav hr{margin:6px 4px}
 .packFields .fields{margin-top:12px;gap:11px}
 .packFields label{font-size:12px}
 .packFields input{font-size:13px}
+.productDetails:not(:empty){margin-top:16px}
+.productDetails .fields>*,[data-form=product] .fields>label{min-width:0}
+[data-form=product] select:invalid{color:var(--muted)}
+[data-form=product] select option{color:var(--ink)}
+.cartonPreview{margin-top:16px;border-radius:12px;padding:14px;background:#f3f7ff;border:1px solid #dae6ff;color:#25457f;font-size:13px}
+.pieceSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0;color:var(--muted)}
+.pieceSummary strong{display:block;color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.cartonPreview>small{font-size:13px;display:block;border-top:1px solid #dce6fa;padding-top:9px}
 .refundLine select{height:40px;margin-inline-start:auto;font-size:13px}
 @media(max-width:640px){
  .posTools .unitTabs{width:100%}

@@ -83,7 +83,7 @@ try{
  await nav('stock')
  await page.click('tbody [data-a=edit]')
  assert.equal(await page.inputValue('dialog [name=unit]'),'قطعة')
- assert.equal(await page.locator('dialog [name=unit]').isEditable(),true)
+ assert.equal(await page.locator('dialog [name=unit]').isEditable(),false)
  await page.click('dialog form button.primary')
  await page.waitForSelector('dialog',{state:'hidden'})
  await page.reload()

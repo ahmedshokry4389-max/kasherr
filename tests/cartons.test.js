@@ -1,8 +1,33 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {cartonEntry} from '../public/model.js'
 import {stamp,valid,project,stats,invoiceLine,unitPrice,stockQty,total,refundQuote,fitsStock} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'عصير',category:'مشروبات',code:'1',unit:'قطعة',open:27000,min:0,price:1000,cost:700,packSize:12,packCode:'2',packPrice:11000})
 const invoice=(type,lines)=>stamp(type,{lines,paid:total(lines),party:''})
+test('whole carton opening preserves exact cost through sale, refund, edit and replay',()=>{
+ const values={packSize:12,packCost:10000,packPrice:11999,packWholesale:9600,open:3000,min:1000}
+ const p={...product,...values,...cartonEntry(values)}
+ assert.ok(valid(p))
+ assert.equal(p.open,36000)
+ assert.equal(p.min,12000)
+ assert.deepEqual([p.cost,p.price,p.wholesale],[833,1000,800])
+ assert.equal(invoiceLine(p,true,true).price,11999)
+ assert.equal(invoiceLine(p,true,true,1000,true).price,9600)
+ const sale=invoice('sale',[invoiceLine(p,true,true)])
+ const sold=project([p,sale])
+ assert.equal(sold.goods.get(p.key).lots[0].value,20000)
+ assert.equal(sold.journal[0].profit,1999)
+ const back=refund(sold,sale,[{index:0,qty:12000,before:0}])
+ const edit=stamp('product',{...product,price:p.price,cost:p.cost,open:0})
+ const final=project([p,sale,back,edit])
+ assert.equal(final.goods.get(p.key).stock,36000)
+ assert.equal(final.goods.get(p.key).lots[0].value,30000)
+ assert.equal(cartonEntry({...values,packWholesale:null}).wholesale,null)
+ assert.equal(valid({...p,open:35000}),false)
+ assert.equal(valid({...p,cost:834}),false)
+ for(const change of [{packSize:0},{packSize:1.5},{open:1500},{min:-1000},{packCost:null},{packPrice:null}])
+   assert.throws(()=>cartonEntry({...values,...change}))
+})
 function refund(m,source,items){
  const {amount,paid}=refundQuote(m,source.id,items)
  return stamp('refund',{original:source.id,reason:'مرتجع',items,amount,paid})
