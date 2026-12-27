@@ -399,17 +399,50 @@ function reports(){
   const pages=pageCount<2?'':`<div class="tools pad">${reportPage?btn('page','الأحدث','','btn ghost',reportPage-1):''} صفحة ${reportPage+1} من ${pageCount} · ${filtered.length} حركة ${reportPage+1<pageCount?btn('page','الأقدم','','btn ghost',reportPage+1):''}</div>`
   return heading('التقارير','حسب تاريخ تسجيل الحركة',btn('print','طباعة','printer','btn ghost'))+`<div class="tools dates">${field('من','from',reportStart,'date')}${field('إلى','to',reportEnd,'date')}</div>`+summary+panel('سجل الحركات',`<select id="filter">${options([['','كل الحركات'],...Object.entries(types).filter(([k])=>has('accounts')||['sale','refund'].includes(k))],filter)}</select>`,invoiceTable(printingReport?filtered:filtered.slice(reportPage*100,reportPage*100+100))+(printingReport?'':pages))
 }
+const expensePresets=[
+ ['rent','الإيجار','store','blue'],
+ ['power','الكهرباء','bolt','gold'],
+ ['water','المياه','drop','sky'],
+ ['gas','الغاز','flame','orange'],
+ ['internet','الإنترنت','wifi','purple'],
+ ['payroll','المرتبات','banknote','green']
+]
+function expenseIcon(key){
+ const paths={
+  bolt:'M14 2 4 14h7l-1 8 10-12h-7z',
+  drop:'M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13ZM8.5 15a3.5 3.5 0 0 0 3.5 3.5',
+  flame:'M12 2c0 5-5 6-4 11-2-1-2-3-2-4-5 7 0 13 6 13s11-8 5-14c0 2-1 3-2 3 1-4-1-7-3-9ZM12 14c0 2-3 3-3 5a3 3 0 0 0 6 0c0-2-1-3-3-5Z'
+ }
+ return paths[key]?`<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`:icon(key,21)
+}
+function quickExpenses(){
+ if(!has('expense'))return ''
+ const buttons=expensePresets.map(([key,name,symbol,color])=>btn('expense',`<span class="badge">${expenseIcon(symbol)}</span>${name}`,'','quickExpense '+color,key))
+ return `<section class="card quickExpenses"><h2>المصروفات الثابتة</h2><div>${buttons.join('')}</div></section>`
+}
+function expenseDialog(key){
+ const preset=expensePresets.find(([id])=>id===key)
+ const name=preset?.[1]||''
+ // Expense-only users can reuse their own entries, never another employee's.
+ const previous=name&&m.journal.find(r=>r.type==='expense'&&r.name===name&&(has('accounts')||r.actor===session?.actor))
+ const reuse=previous?`<div class="reuseExpense"><span>آخر تسجيل · <bdi>${esc(previous.date)}</bdi></span>${btn('reuseExpense','استخدام '+cash(previous.sum),'rotate-ccw','link',previous.sum)}</div>`:''
+ const choices=preset?'':`<div class="tools expenseChoices">${expensePresets.map(([id,label])=>btn('expense',label,'','chip',id)).join('')}</div>`
+ dialog('تسجيل مصروف',`<div class="stack">${choices}
+  ${field('البند','name',name,'text',name?'required':'required autofocus')}
+  ${number('قيمة المصروف بالجنيه','amount','','.01','.01')}${reuse}</div>`,'expense','حفظ المصروف')
+ if(preset)modal.querySelector('[name=amount]').focus()
+}
 function accounts(){
  const rows=inPeriod(m.journal,range)
  const expenseBtn=has('expense')?btn('expense','تسجيل مصروف','plus','btn primary'):''
- if(!has('accounts'))return heading('المصروفات','مصروفات سجلتها بهذا الحساب',period()+expenseBtn)+panel('مصروفاتي','',invoiceTable(rows.filter(r=>r.type==='expense'&&r.actor===session.actor)))
+ if(!has('accounts'))return heading('المصروفات','مصروفات سجلتها بهذا الحساب',period()+expenseBtn)+quickExpenses()+panel('مصروفاتي','',invoiceTable(rows.filter(r=>r.type==='expense'&&r.actor===session.actor)))
  const balance=(k,sign=1)=>m.parties.filter(p=>p.kind===k).reduce((n,p)=>n+(sign===1?p.balance:p.advance),0)
   const waste=rows.filter(r=>r.type==='waste')
  return heading('الحسابات والأرباح','صافي الربح = المبيعات − تكلفة البضاعة المباعة − المصروفات − التالف والهالك',period()+expenseBtn)+metrics(rows)+
  `<div class="tools pad card">مستحقات على العملاء <b>${cash(balance('customer'))}</b> مستحقات للموردين <b>${cash(balance('supplier'))}</b>
   أرصدة دائنة للعملاء <b>${cash(balance('customer',-1))}</b> دفعات مقدمة للموردين <b>${cash(balance('supplier',-1))}</b>
   تكلفة التالف والهالك <b>${cash(waste.reduce((n,r)=>n+r.sum,0))}</b></div>`+
- panel('المصروفات والسداد','',invoiceTable(rows.filter(r=>['payment','expense'].includes(r.type))))
+ quickExpenses()+panel('المصروفات والسداد','',invoiceTable(rows.filter(r=>['payment','expense'].includes(r.type))))
 }
 function packLabel(p){
  return esc(quantityText(p.packSize,p.baseUnit||p.unit))
@@ -953,6 +986,7 @@ function help(){
  <h2>الأصناف والبيع</h2><p>أضف الأصناف ورصيد البداية في المخزون. اضغط «مسح باركود» لاستخدام الكاميرا، أو استخدم قارئ الباركود المضبوط على Enter. الصنف المسجّل يدخل الفاتورة تلقائيًا. الباركود الجديد يفتح إضافة صنف لو عندك الصلاحية. تقدر تمسح باركود القطعة والكرتونة من الزر بجوار كل حقل. عدّل الكمية أو سعر الوحدة داخل الفاتورة.</p>
  <h2>البيع الآجل والتحصيل</h2><p>اختر «آجل» في فاتورة البيع وحدّد العميل. عند إتمام البيع اترك المدفوع صفرًا أو أدخل الدفعة المقدمة. راجع المتبقي قبل الحفظ. للتحصيل لاحقًا افتح «العملاء» واضغط «سداد» بجوار العميل. البيع الآجل وتحصيل الديون لهما صلاحيتان منفصلتان.</p>
  <h2>سجل تعاملات العميل</h2><p>من «العملاء» اضغط اسم العميل لمراجعة مشترياته وسداداته ومرتجعاته والرصيد بعد كل حركة. حدّد التواريخ لطباعة كشف الفترة أو اضغط رقم الحركة لعرض تفاصيلها. اختَر اسم العميل عند البيع النقدي أيضًا عشان تظهر الفاتورة في سجله.</p>
+ <h2>المصروفات الثابتة</h2><p>من الحسابات اختَر بندًا مثل الإيجار أو الكهرباء، وأدخل المبلغ أو استخدم آخر قيمة بعد مراجعة تاريخها. اضغط «حفظ المصروف» لتسجيله مرة واحدة. مفيش خصم تلقائي كل شهر. لأي بند تاني اضغط «تسجيل مصروف» واكتب اسمه.</p>
  <h2>المشتريات والحسابات</h2><p>تُحسب تكلفة البيع والتالف من الدفعات حسب تاريخ الصلاحية، مع توزيع تكلفة الكرتونة على القطع. يُعرض آخر سعر شراء في بطاقة الصنف. اضغط على اسم العميل أو المورد لمراجعة الحركات. تُخصم المصروفات من الربح، وسداد الديون يغيّر الرصيد فقط.</p>
  <h2>حماية الحساب</h2><p>بعد تفعيل الأدمن الرئيسي، أنشئ رمز الاسترجاع من الإعدادات واحتفظ به في مكان آمن خارج المتصفح. زر نسيت كلمة مرور الأدمن يظهر بعد تفعيل الرمز.</p>
   <h2>العمل دون إنترنت</h2><p>افتح البرنامج مرة وأنت متصل على كل جهاز. بعد ربط الأجهزة اترك البرنامج مفتوحًا ليزامن الحركات كل ١٥ ثانية. راجع الأرصدة السالبة لو اتباعت نفس الكمية على جهازين، واستخدم الجرد لتصحيحها بعد المزامنة. عند تعديل بيانات الصنف على جهازين تسري آخر نسخة وصلت للخادم.</p>
@@ -1023,6 +1057,7 @@ function showError(e){
  }else toast(msg)
 }
 function mayAct(a,id){
+ if(a==='reuseExpense')return has('expense')
  if(['historyPage','historyBack','historyReset'].includes(a))return !!historyCustomer()
  if(a==='payment')return isSale()&&has('sale')&&(id==='cash'||has('credit'))
  if(a==='scan')return id?has('product'):scanView()&&has(view)
@@ -1111,7 +1146,12 @@ async function action(a,id){
  case 'historyBack':historyView=null;render();window.scrollTo(0,0);return
  case 'historyReset':historyView={key:historyView.key,from:'',to:'',page:0};return render()
  case 'historyPage':historyView.page=+id;render();window.scrollTo(0,0);return
- case 'expense':return dialog('مصروف جديد',`<div class="stack">${field('البند','name','','text','required autofocus')+number('قيمة المصروف','amount','','.01','.01')}</div>`,'expense')
+ case 'expense':return expenseDialog(id)
+ case 'reuseExpense':{
+  const input=$('#modal[open] [data-form=expense] [name=amount]')
+  if(input){input.value=Number(id)/100;input.focus();input.select()}
+  return
+ }
  case 'receipt':return receipt(id)
  case 'tier':return changeTier(id==='wholesale')
  case 'payment':return changePayment(id)
@@ -1182,6 +1222,7 @@ document.addEventListener('click',ev=>{
  if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
 })
 document.addEventListener('input',e=>{
+ if(e.target.matches('[data-form=expense] [name=name]'))$('.reuseExpense')?.remove()
  if(e.target.name==='paid'&&$('#creditDue'))previewCredit(e.target)
  if(e.target.closest('[data-form="purchaseChoice"]'))previewPurchase(e.target.form)
  if(e.target.closest('[data-form="product"]'))updatePackPreview()
