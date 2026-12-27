@@ -48,8 +48,13 @@ test('sale, credit, price overrides and shift checks are independent',()=>{
  assert.throws(()=>authorize(m,{...event,paid:0}))
  const cheap={...event,lines:[{key:'milk',price:900,qty:1000}],paid:900}
  assert.throws(()=>authorize(m,cheap))
+ const discounted={...event,method:'card',discount:100,paid:900}
+ assert.throws(()=>authorize(m,discounted))
+ authorize(m,{...event,method:'card'})
  m.staff.set('worker',{...limited,permissions:[...limited.permissions,'price']})
  authorize(m,cheap)
+ authorize(m,discounted)
+ assert.throws(()=>authorize(m,{...discounted,method:'partial',paid:500}))
  assert.throws(()=>authorize(m,{...cheap,paid:0}))
 })
 test('write permissions apply to the correct ledger, refund kind and shift',()=>{

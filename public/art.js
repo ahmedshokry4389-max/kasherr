@@ -1,3 +1,39 @@
+// Shared illustrations render offline. Only known artwork IDs enter the SVG.
+const groceries=[
+ [/زيت|\boil\b/i,'bottle','#f8bb25','#228558'],
+ [/مياه|مياة|ماء|water/i,'bottle','#a3dcfa','#277bea'],
+ [/كولا|كوكا|pepsi|بيبسي|cola|مشروب/i,'can','#e9414a','#a71930'],
+ [/لبن|حليب|milk/i,'carton','#3384df','#1859ae'],
+ [/عصير|juice/i,'carton','#ffa126','#e36815'],
+ [/سكر|sugar/i,'bag','#479bdd','#d4ebff'],
+ [/أرز|ارز|رز |rice/i,'bag','#3b9f62','#ffe7b8'],
+ [/دقيق|طحين|flour/i,'bag','#e86746','#f7e7be'],
+ [/قهوة|شاي|بن |coffee|tea/i,'bag','#835036','#edb74c'],
+ [/مكرون|معكرون|pasta/i,'bag','#ce3943','#ffca58'],
+ [/تفاح|apple/i,'fruit','#e8483d','#b31e30'],
+ [/برتقال|يوسفي|orange/i,'fruit','#ffab1b','#f3780b'],
+ [/مسحوق|منظف|صابون|كلور/i,'bottle','#48c6b3','#0a8d86'],
+ [/بسكويت|شوكول|شيكول|شيبس/i,'bar','#9055bf','#562588'],
+ [/تونة|تونه|جبن|علب/i,'tin','#4595df','#225cbb'],
+ [/.*/,'box','#eeb366','#c88642']
+]
+const packs={
+ bottle:'<path d="M27 10h10v6c0 4 9 6 9 14v22q0 6-6 6H24q-6 0-6-6V30c0-8 9-10 9-14Z"/><rect x="25" y="5" width="14" height="8" rx="2" fill="var(--label)"/><path fill="var(--label)" d="M18 30h28v16H18z"/><circle cx="32" cy="38" r="6" fill="white"/><path d="M28 41Q27 33 37 34q-1 9-9 7"/><path d="M23 29v21" stroke="white" opacity=".45" stroke-width="3"/>',
+ carton:'<path d="M15 21 24 10h22l5 11v33l-12 5-24-3Z"/><path fill="#f0f6ff" d="M15 21h24v38l-24-3z"/><path fill="var(--label)" d="M39 21 46 10l5 11v33l-12 5Z"/><path d="M15 24h24v20l-24-4Z"/><circle cx="27" cy="34" r="6" fill="#fff"/><path d="M24 9h22" stroke="var(--label)" stroke-width="5"/><ellipse cx="28" cy="15" rx="6" ry="3" fill="white"/>',
+ bag:'<path d="M14 7q18 3 36 0l-3 8q6 16 2 34l3 8q-20-2-40 0l3-8q-4-18 2-34z" fill="var(--label)"/><path d="M14 7q18 3 36 0l-3 8H17ZM13 51h38l1 6H12ZM14 23q16-9 36 0v14q-19 10-36 0Z"/><path d="M19 15q-5 16-1 34" stroke="white" stroke-width="3" opacity=".5" fill="none"/><path d="M25 34q-2-10 13-9-1 13-13 9" fill="white"/>',
+ can:'<rect x="17" y="8" width="30" height="49" rx="7"/><path d="M17 36Q22 20 47 24v5Q29 28 17 45" fill="white"/><path d="M21 9h22M21 56h22" stroke="#aab9cf" stroke-width="4" stroke-linecap="round"/><path d="M22 16v33" stroke="#fff" stroke-width="3" opacity=".35"/>',
+ fruit:'<path d="M32 19C7 5 2 33 17 52q7 9 15 4 11 6 18-7C65 24 51 9 32 19Z"/><path d="M32 20Q29 4 48 6q-3 13-16 14Z" fill="#38985b"/><path d="M31 20 26 9" stroke="#745024" stroke-width="3"/><ellipse cx="19" cy="29" rx="4" ry="7" fill="white" opacity=".4"/>',
+ bar:'<g transform="rotate(-20 32 32)"><path d="M4 17h56v31H4z"/><path fill="var(--label)" d="M4 17h7v31H4zm49 0h7v31h-7Z"/><circle cx="31" cy="32" r="12" fill="#ffcd84"/><path d="M25 30h3m7-3h3m-9 11h4" stroke="#8b4a2f" stroke-width="4"/></g>',
+ tin:'<path d="M7 25v21c0 15 50 15 50 0V25Z"/><ellipse cx="32" cy="25" rx="25" ry="10" fill="#c1cddd"/><ellipse cx="32" cy="25" rx="18" ry="6" stroke="white" fill="none"/><path d="M7 37q25 12 50 0v8q-25 12-50 0" fill="white"/>',
+ box:'<path d="M7 18 32 6l25 12v29L32 59 7 47Z"/><path d="M32 30 57 18v29L32 59Z" fill="var(--label)"/><path d="M7 18 32 6l25 12-25 12Z" fill="#ffda99"/><path d="M20 12 45 24v12l-6 3V27L14 15Z" fill="#fff1ce"/><path d="M12 36l12 6v7l-12-6Z" fill="white"/>'
+}
+export function productSymbols(){
+ return '<svg class="productSymbols" width="0" height="0" aria-hidden="true"><defs>'+Object.entries(packs).map(([key,d])=>'<symbol id="grocery-'+key+'" viewBox="0 0 64 64"><ellipse cx="32" cy="57" rx="22" ry="4" fill="#355783" opacity=".11"/>'+d+'</symbol>').join('')+'</defs></svg>'
+}
+export function productArt(p){
+ const [,key,fill,label]=groceries.find(([pattern])=>pattern.test(p.name))
+ return `<svg class="productArt" aria-hidden="true" viewBox="0 0 64 64" style="fill:${fill};--label:${label}"><use href="#grocery-${key}"/></svg>`
+}
 // Small illustrated department signs. Palette entries are light / dark pairs.
 const palette={b:['#55c5ff','#1862db'],n:['#5275bc','#172d68'],g:['#56e6a7','#009966'],y:['#ffe77e','#ff9c17'],o:['#ffbc58','#ec6417'],p:['#b99aff','#7244d6'],r:['#ff8798','#e93859'],w:['#ffffff','#d8e6ff'],s:['#ffdfb3','#e99362'],t:['#57e7e2','#009fae']}
 const rect=(x,y,w,h,r,c,extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'" '+extra+'/>'

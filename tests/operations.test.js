@@ -37,6 +37,39 @@ test('partial weighted returns split debt and cash, preserve historical cost and
  assert.throws(()=>refund(events,sale,1))
  assert.ok(events.every(valid))
 })
+test('card and prorated discounted refunds stay outside the drawer down to the last piastre',()=>{
+ const start=stamp('open',{device:'one',amount:10000})
+ const tag={device:'one',shift:start.id}
+ const card=stamp('sale',{...tag,method:'card',party:'c',lines:[line,{...line,qty:2000}],discount:101,paid:3604})
+ const events=[item,customer,start,card]
+ const sold=project(events)
+ assert.equal(sold.invoices.get(card.id).card,3604)
+ assert.equal(sold.people.get('c').balance,0)
+ assert.equal(stats(sold.journal).profit,1309)
+ assert.deepEqual(sold.invoices.get(card.id).lines.map(l=>l.discount),[34,67])
+ for(const qty of [333,333,334])events.push({...refund(events,card,qty),...tag})
+ const items=[{index:1,qty:2000,before:0}]
+ const {amount,paid}=refundQuote(project(events),card.id,items)
+ assert.equal(amount,2403)
+ events.push(stamp('refund',{...tag,original:card.id,items,amount,paid,reason:'رد للبطاقة'}))
+ const m=project(events)
+ assert.ok(events.every(valid))
+ assert.equal(m.journal.reduce((s,r)=>s+(r.card||0),0),0)
+ assert.ok(m.journal.every(r=>r.cash===0))
+ assert.equal(m.shifts.get(start.id).expected,10000)
+ assert.equal(m.people.get('c').balance,0)
+ assert.deepEqual(stats(m.journal),{sale:0,buy:0,expense:0,profit:0})
+})
+test('payment rules use the discounted net and partial collects cash only',()=>{
+ const partial={...sale,method:'partial',discount:135}
+ assert.ok(valid(partial))
+ const m=project([item,customer,partial])
+ assert.equal(m.people.get('c').balance,500)
+ assert.equal(m.invoices.get(partial.id).cash,600)
+ for(const fields of [{method:'cash'},{method:'card'},{method:'credit'},{method:'other'},{paid:0},{paid:1100},{party:''},{discount:-5},{discount:1236},{discount:0.1}]){
+  assert.equal(valid({...partial,...fields}),false)
+ }
+})
 test('drawer counts real cash on just one device including supplier refunds',()=>{
  const device='one'
  const start=stamp('open',{device,amount:10000})

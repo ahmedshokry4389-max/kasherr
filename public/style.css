@@ -613,3 +613,109 @@ dialog:has(.rightGrid) .error{position:sticky;bottom:70px;background:#fff2ed;pad
 .auditTrail article{padding:14px 2px;border-bottom:1px solid var(--border)}
 .auditTrail p{font-size:13px;margin:4px 0}
 .recoveryCode{display:block;font-size:18px;overflow-wrap:anywhere;user-select:all;padding:16px;background:#f0f6ff;border-radius:10px;color:#123f83}
+
+/* Sales desk */
+main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
+.salePOS{display:grid;grid-template-columns:minmax(428px,41%) minmax(0,1fr);align-items:start;gap:16px}
+.productSymbols{position:absolute;pointer-events:none}
+.saleCatalog{min-width:0}
+.catalogHead,.billHead,.billParty,.billHead h2,.billSubtotal label{display:flex;align-items:center;gap:8px}
+.catalogHead,.billHead{justify-content:space-between;min-height:48px}
+.catalogHead h1{font-size:22px}
+.salePOS .unitTabs button{min-height:30px;padding:0 10px}
+.saleCatalog .posTools{margin:10px 0}
+.saleCatalog .finder{flex:1;min-width:0}
+.saleCatalog .cats{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;margin:0 0 8px;padding-bottom:3px}
+.saleCatalog .chip{flex-shrink:0;border-radius:9px;font-size:13px}
+.saleCatalog .picks{grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:9px;max-height:max(300px,calc(100dvh - 260px));overflow:auto;scrollbar-width:thin;padding:3px 1px 8px}
+.salePick{border-radius:11px;align-items:center;text-align:center;padding:5px 4px 4px;gap:2px;min-width:0;--color:#387af3}
+.productArt{height:53px;width:100%;margin:2px 0}
+.salePick b,.salePick>small{width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.salePick b{font-size:13px;line-height:1.6}
+.salePick>small{font-size:10.5px;line-height:1.6;margin-bottom:3px}
+.salePick strong{background:#165bc7;color:white;width:100%;border-radius:7px;font-size:14px;line-height:1.6;padding:2px;overflow-wrap:anywhere}
+.salePick strong small,.salePOS .billTotal small{color:inherit;font-size:11px}
+.salePick:hover strong{background:#084198}
+.salePick:disabled strong{background:#60718a}
+.billHead{background:#eef5ff;border-bottom:1px solid #d9e7fb;padding:8px 13px;color:#133a78}
+.billHead h2{font-size:16px;margin:0}
+.billHead .tier{background:#dfeaff}
+.billParty{padding:9px 12px}
+.billParty select{height:36px;min-width:0;width:0;font-size:13px}
+.billParty .link{font-size:12px;white-space:nowrap}
+.billParty .ib{background:#eff5ff;color:var(--primary)}
+.salePOS .lines{height:clamp(158px,calc(100dvh - 486px),560px);scrollbar-width:thin}
+.billTable{table-layout:fixed;font-size:13px;font-variant-numeric:tabular-nums}
+.billTable th,.billTable td{padding:6px 2px;text-align:center;white-space:normal;overflow-wrap:anywhere}
+.billTable th{position:sticky;top:0;z-index:1;background:#eef4fd;color:#3c5378}
+.billTable :is(th,td):first-child{text-align:right;padding-inline-start:10px}
+.billTable th:nth-child(2){width:94px}
+.billTable th:nth-child(3){width:74px}
+.billTable th:nth-child(4){width:18%}
+.billTable th:nth-child(5){width:32px}
+.billTable tr:nth-child(even){background:#fbfcff}
+.billTable td strong{display:block;line-height:1.5;margin-bottom:3px}
+.billTable .line .lineUnit{display:block;margin-inline-start:0;max-width:100%;width:109px;height:26px;font-size:11px;padding:0 2px}
+.billTable .pill{font-size:10.5px;padding:1px 6px;white-space:normal}
+.billTable .equivalent{font-size:10px;margin:1px 0}
+.billTable .line input{width:100%;font-size:13px;direction:ltr}
+.billTable .stepper{justify-content:center}
+.billTable .stepper .ib{width:23px;color:#1f5cbf}
+.billTable .stepper input{min-width:0}
+.billTable .ib[data-a=remove]{width:100%;color:#d33642}
+.billTable .ib svg{max-width:16px}
+.salePOS .empty{padding:24px 8px}
+.salePOS .checkout{background:#fff;border-top:1px solid var(--border);padding:9px 12px 12px}
+.salePOS .billSubtotal{font-size:13px;gap:6px;flex-wrap:wrap}
+.billSubtotal label{margin-inline-start:auto;font-size:12px}
+#saleDiscount{width:84px;height:34px;text-align:center;padding:0 4px;direction:ltr}
+.billTotal{margin:9px 0 6px;background:#103b79;color:white;border-radius:9px;padding:6px 13px;font-size:15px}
+.billTotal b{color:#ffdf72;font-size:22px;overflow-wrap:anywhere}
+.methodTitle{font-size:12px;color:#526580;font-weight:750;margin-bottom:5px}
+.salePOS .saleMethods{display:grid;grid-template-columns:repeat(auto-fit,minmax(21%,1fr));gap:6px}
+.saleMethods button{--tone:#087b4b;--tint:#e8f8f0;border:1px solid color-mix(in srgb,var(--tone) 28%,white);color:var(--tone);background:var(--tint);border-radius:9px;gap:2px;min-height:57px;justify-content:center;flex-direction:column;font-weight:800;font-size:13px}
+.saleMethods [data-id=card]{--tone:#175fc8;--tint:#e9f3ff}
+.saleMethods [data-id=credit]{--tone:#b64d08;--tint:#fff2e6}
+.saleMethods [data-id=partial]{--tone:#7139bf;--tint:#f4edff}
+.saleMethods button:hover{border-color:var(--tone)}
+.saleMethods [aria-pressed=true]{background:var(--tone);color:white;border-color:var(--tone);box-shadow:0 3px 7px #11244420}
+#saleIssue:not(:empty){display:block;color:#a33c16;font-size:12px;margin-top:6px}
+.salePOS .saleActions{gap:7px;margin-top:11px}
+.saleActions .btn{margin:0;width:auto;flex:1;white-space:nowrap;color:white;padding:0 7px}
+.saleActions .finishSale{background:#07814b;flex:1.35;font-size:16px}
+.saleActions .printSale{background:#1b60cb}
+.saleActions .ib{color:#bd2a3b;background:#feeff1;width:42px;height:42px}
+.saleActions button:enabled:hover{filter:brightness(.91)}
+.cardSummary{background:#eef5ff;flex-wrap:wrap;font-size:13px;margin:10px 0}
+@media(max-width:930px){
+ body:has(.salePOS) #toast{top:8px;bottom:auto}
+ .salePOS{grid-template-columns:minmax(0,1fr);gap:12px}
+ .saleCatalog{grid-row:1}
+ .salePOS .basket{position:static}
+ .saleCatalog .picks{max-height:32vh}
+ .salePOS .lines{height:auto;max-height:36vh}
+ .salePOS .empty{padding:12px 5px}
+}
+@media(max-width:540px){
+ main:has(.salePOS){padding:7px}
+ .catalogHead h1{font-size:17px}
+ .salePOS .unitTabs button{font-size:12px;padding:0 6px;gap:3px}
+ .catalogHead .link{font-size:12px}
+ .catalogHead,.billParty,.billHead{gap:4px}
+ .catalogHead button svg,.billParty .link svg{display:none}
+ .saleCatalog .posTools{margin:5px 0 8px}
+ .saleCatalog .picks{gap:5px;grid-template-columns:repeat(auto-fill,minmax(94px,1fr))}
+ .salePick .productArt{height:35px}
+ .salePick b,.salePick strong{font-size:12px}
+ .salePick>small{font-size:10px;margin:0}
+ .billParty,.billHead,.salePOS .checkout{padding:7px}
+ .billParty .link,.billTable :is(th,td),.billTable .line input{font-size:11px}
+ .billTable :is(th,td):first-child{padding-inline-start:4px}
+ .billTable th:nth-child(2){width:76px}
+ .billTable th:nth-child(3){width:56px}
+ .billTable th:nth-child(5){width:26px}
+ .billTable .stepper .ib{width:18px}
+ .salePOS .billSubtotal,.saleMethods button{font-size:12px}
+ #saleDiscount{width:60px}
+ .saleActions .btn{font-size:13px}
+}

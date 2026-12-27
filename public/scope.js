@@ -46,7 +46,7 @@ export function employeeView(m,user,device,seq){
     const readable=canReadRow(m,user,r)
     if(!readable&&!accounts)continue
     if(!readable){
-      journal.push({date:r.date,time:r.time,type:r.type,kind:r.kind,sum:r.sum,profit:r.profit,cash:r.cash})
+      journal.push({date:r.date,time:r.time,type:r.type,kind:r.kind,sum:r.sum,profit:r.profit,cash:r.cash,card:r.card,discount:r.discount})
       continue
     }
     const row={...r}

@@ -3,6 +3,26 @@ import {validAccess,isAdmin,can,canManage,requiredRight} from './access.js'
 export const uid=()=>crypto.randomUUID()
 export const lineTotal=(price,qty)=>Math.round(price*qty/1000)
 export const total=lines=>lines.reduce((n,l)=>n+lineTotal(l.price,l.qty),0)
+// Split a fixed discount in piastres using cumulative proportional rounding.
+// This keeps the last piastre even for repeated partial carton returns.
+function share(amount,part,whole){
+  const size=BigInt(whole)
+  return Number((BigInt(amount)*BigInt(part)+size/2n)/size)
+}
+function validPayment(e){
+  const gross=total(e.lines),discount=e.discount??0,net=gross-discount
+  if(!num(gross)||!num(discount)||discount>gross||!num(e.paid)||e.paid>net)return false
+  if(!str(e.party)&&!(e.party===''&&e.paid===net))return false
+  if(e.type==='buy')return !discount&&e.method===undefined
+  switch(e.method){
+    case undefined:return !discount // Older invoices infer payment from the amount paid.
+    case 'cash':return e.paid===net
+    case 'card':return net>0&&e.paid===net
+    case 'credit':return net>0&&e.paid===0
+    case 'partial':return e.paid>0&&e.paid<net
+    default:return false
+  }
+}
 // A line snapshots its invoiced unit. Stock and returned quantities use the
 // base unit, so later edits to the product cannot change invoice history.
 export const stockQty=l=>l.qty*(l.packSize??1)
@@ -97,7 +117,7 @@ export function valid(e){
     case 'party':return str(e.key)&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=100&&['customer','supplier'].includes(e.kind)
     case 'sale':case 'buy':
       return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v!==2||validQty(l.unit,l.qty)))&&
-        num(total(e.lines))&&num(e.paid)&&e.paid<=total(e.lines)&&(str(e.party)||e.party===''&&e.paid===total(e.lines))
+        validPayment(e)
     case 'count':return str(e.key)&&Number.isSafeInteger(e.before)&&num(Math.abs(e.before))&&num(e.after)
     case 'payment':return str(e.party)&&num(e.amount)&&e.amount>0
     case 'expense':return str(e.name)&&num(e.amount)&&e.amount>0
@@ -129,7 +149,8 @@ export function authorize(m,e,verify){
   ensure(right&&can(actor,right),'لا تملك صلاحية تنفيذ هذه الحركة')
   if(e.type==='sale'){
     ensure(e.shift,'افتح وردية قبل البيع')
-    ensure(e.paid===total(e.lines)||can(actor,'credit'),'البيع الآجل غير مسموح لهذا الحساب')
+    ensure(!e.discount||can(actor,'price'),'ليست لديك صلاحية خصم الفاتورة')
+    ensure(e.paid===total(e.lines)-(e.discount||0)||can(actor,'credit'),'البيع الآجل غير مسموح لهذا الحساب')
     ensure(e.lines.every(l=>{
       const p=m.goods.get(l.key)
       const matches=x=>x&&x.key===p.key&&(!l.packSize||l.packSize===x.packSize&&l.baseUnit===x.unit)&&
@@ -174,7 +195,8 @@ export function refundQuote(m,original,items){
     const factor=l.packSize??1
     if(l.packSize)ensure(qty%1000===0&&(pieces===true||qty%(factor*1000)===0),'أدخل عددًا صحيحًا من القطع أو الكراتين')
     const diff=price=>Math.round(price*(before+qty)/(factor*1000))-Math.round(price*before/(factor*1000))
-    const value=diff(l.price)
+    const discountedValue=source.discount?lineTotal(l.price,l.qty)-l.discount:0
+    const value=source.discount?share(discountedValue,before+qty,stockQty(l))-share(discountedValue,before,stockQty(l)):diff(l.price)
     amount+=value
     if(source.v===2)ensure(validQty(l.baseUnit||l.unit,qty),'أدخل عددًا صحيحًا من القطع')
     const allocations=sliceLots(l.allocations||[],before,qty)
@@ -367,12 +389,29 @@ function apply(m,e,verify){
     ensure(!e.party||person?.kind===(sale?'customer':'supplier'),'الحساب غير مناسب للفاتورة')
     ensure(e.lines.every(l=>goods.has(l.key)),'الصنف غير موجود')
     ensure(e.lines.every(l=>!goods.get(l.key).archived),'الفاتورة بها صنف محذوف. راجعها مع الأدمن')
-    Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum:total(e.lines),cash:sale?e.paid:-e.paid,returned:e.lines.map(()=>0),credited:0})
+    ensure(validPayment(e),'راجع الخصم وطريقة الدفع والمبلغ المدفوع')
+    const gross=total(e.lines),discount=e.discount||0,sum=gross-discount
+    const card=e.method==='card'?e.paid:0
+    Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum,cash:sale?e.paid-card:-e.paid,returned:e.lines.map(()=>0),credited:0})
+    if(card||discount)m.extendedSales=true
+    if(card)row.card=card
+    if(discount){
+      row.discount=discount
+      row.profit-=discount
+      audit(m,e,e.id.slice(0,8).toUpperCase(),[['discount',0,discount]])
+    }
+    let cumulative=0,allocated=0
     const purchases=new Map()
     for(const l of row.lines){
       const p=goods.get(l.key)
       const qty=stockQty(l),value=lineTotal(l.price,l.qty)
       if(sale){
+        if(discount){
+          cumulative+=value
+          const next=share(discount,cumulative,gross)
+          l.discount=next-allocated
+          allocated=next
+        }
         if(l.priceRev&&l.priceRev!==p.id&&(unitPrice(p,!!l.packSize,true,l.wholesale)!==l.price||l.packSize&&l.packSize!==p.packSize))
           issue(m,e,'تم تسجيل البيع بسعر أو تعبئة سابقة للصنف '+p.name)
         const base=m.versions.get(l.priceRev)||p
@@ -407,6 +446,7 @@ function apply(m,e,verify){
     ensure(e.amount===amount&&credit<=source.sum-source.paid-source.credited,'قيمة المرتجع غير متوافقة مع الأصل')
     const sale=source.type==='sale'
     Object.assign(row,{original:e.original,reason:e.reason,kind:source.type,lines,party:source.party,profit,sum:amount,paid:e.paid,cash:sale?-e.paid:e.paid})
+    if(source.card){row.card=-e.paid;row.cash=0}
     for(const l of lines){
       const p=goods.get(l.key)
       if(sale)for(const lot of l.allocations)receive(p,lot)
@@ -522,7 +562,7 @@ export function appendEvent(m,e,verify){
 // payment as positive and a cash refund from the supplier as negative.
 function partyMovement(row,supplier){
   const value=row.type==='refund'?-row.sum:row.type==='payment'?0:row.sum
-  const paid=supplier?-row.cash:row.cash
+  const paid=supplier?-row.cash:row.cash+(row.card||0)
   return {value,paid,change:value-paid}
 }
 export function supplierTotals(journal,people){

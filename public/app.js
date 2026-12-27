@@ -3,7 +3,7 @@ import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
 import {stamp,uid,day,refundQuote,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validQty,fractional,cartonEntry,partyStatement,supplierTotals} from './model.js'
 import * as db from './storage.js'
-import {art} from './art.js'
+import {art,productArt,productSymbols} from './art.js'
 import {icons} from './icons.js'
 import {scanBarcode,closeScanner} from './scanner.js'
 const $=s=>document.querySelector(s)
@@ -68,7 +68,14 @@ const locked=()=>db.state.revoked||db.state.reauth||needsLink()||
   db.state.config?.staff&&session?.actor!==db.state.config.staff||
   m.staff.size&&(!operator()?.active||operator().auth.pub!==session?.pub||operator().id!==session?.revision)
 const onCredit=r=>['sale','buy'].includes(r.type)&&r.paid<r.sum
-const labelOf=r=>onCredit(r)?types[r.type]+' آجل':r.type==='waste'?r.kind:r.type==='refund'?(r.kind==='sale'?'مرتجع بيع':'مرتجع شراء'):types[r.type]
+const tenders={cash:'نقدي',card:'بطاقة',credit:'آجل',partial:'دفع جزئي'}
+const paymentLabel=r=>r.card?'بطاقة':onCredit(r)?(r.paid?'آجل · دفع جزئي':'آجل'):'نقدي'
+function labelOf(r){
+ if(r.type==='sale')return r.card?'بيع ببطاقة':'بيع '+paymentLabel(r)
+ if(onCredit(r))return types[r.type]+' آجل'
+ if(r.type==='refund')return r.card?'مرتجع بيع بالبطاقة':r.kind==='sale'?'مرتجع بيع':'مرتجع شراء'
+ return r.type==='waste'?r.kind:types[r.type]
+}
 let m,view='home',range=1,query='',category='',filter='',reportStart=daysAgo(29),reportEnd=daysAgo(0)
 const cartonMode={sale:false,buy:false}
 const carts={sale:[],buy:[]},parties={sale:'',buy:''}
@@ -76,7 +83,7 @@ const desks={}
 function deskKey(k){
  return ['baqala','drafts',db.mode,db.state.device,session?.actor||'owner',k].join(':')
 }
-const freshDraft=()=>({id:uid(),lines:[],party:'',credit:false,wholesale:false,carton:false})
+const freshDraft=()=>({id:uid(),lines:[],party:'',method:'cash',discount:0,wholesale:false,carton:false})
 function setDraft(k,d){
  carts[k]=d.lines
  parties[k]=d.party
@@ -105,11 +112,13 @@ function saveDesk(){
  catch{throw Error('تعذر حفظ المسودة. راجع مساحة المتصفح قبل مغادرة الفاتورة')}
 }
 const isWholesale=()=>isSale()&&desks.sale.active.wholesale
-const creditSale=()=>isSale()&&desks.sale.active.credit===true
+const tender=(d=desks.sale.active)=>d.method||(d.credit?'credit':'cash')
+const creditSale=()=>isSale()&&['credit','partial'].includes(tender())
+const saleDiscount=()=>isSale()?desks.sale.active.discount??0:0
 function changePayment(method){
- if(!isSale()||!has('sale')||!['cash','credit'].includes(method))return
- if(method==='credit'&&!has('credit'))throw Error('ليست لديك صلاحية البيع الآجل')
- desks.sale.active.credit=method==='credit'
+ if(!isSale()||!has('sale')||!Object.hasOwn(tenders,method))return
+ if(['credit','partial'].includes(method)&&!has('credit'))throw Error('ليست لديك صلاحية البيع الآجل')
+ desks.sale.active.method=method
  saveDesk()
  $('#basket').innerHTML=basket()
  if(creditSale()&&!parties.sale)$('#partySelect').focus()
@@ -125,6 +134,7 @@ function changeTier(wholesale){
 }
 function holdCart(){
  if(!cart().length)throw Error('أضف صنفًا أولًا')
+ if(isSale()&&discountProblem())throw Error(discountProblem())
  const desk=desks[view]
  saveDesk()
  desk.held.unshift({...desk.active,time:Date.now()})
@@ -132,7 +142,7 @@ function holdCart(){
  saveDesk();query='';category='';render();toast('تم تعليق الفاتورة على هذا الجهاز')
 }
 function heldList(){
- const rows=desks[view].held.map(d=>`<div class="savedDraft"><div><strong>${d.credit&&!d.party?'اختر العميل':personName({party:d.party,type:view})} · ${cash(total(d.lines))}</strong> ${d.credit?pill('آجل','orange'):''}
+ const rows=desks[view].held.map(d=>`<div class="savedDraft"><div><strong>${['credit','partial'].includes(tender(d))&&!d.party?'اختر العميل':personName({party:d.party,type:view,card:tender(d)==='card'})} · ${cash(total(d.lines)-(d.discount||0))}</strong> ${isSale()?pill(esc(tenders[tender(d)]),'orange'):''}
  <small>${day(d.time)} · ${time(d.time)} ${isSale()?(d.wholesale?'· جملة':'· قطاعي'):''}</small>
  <small>${d.lines.map(l=>esc(l.name)+' × '+invoiceQty(l)).join('، ')}</small></div>
  <div class="tools">${btn('resume','استكمال','','btn primary',d.id)}${ib('discard','trash-2','حذف الفاتورة المعلقة',d.id)}</div></div>`)
@@ -158,7 +168,7 @@ const cart=()=>carts[view]
 const isSale=()=>view==='sale'
 const isPos=()=>['sale','buy'].includes(view)
 const kind=()=>view==='suppliers'||view==='buy'?'supplier':'customer'
-const personName=r=>esc(m.people.get(r.party)?.name||((r.kind||r.type)==='sale'?'عميل نقدي':(r.kind||r.type)==='buy'?'شراء نقدي':r.name||m.goods.get(r.key)?.name||'—'))
+const personName=r=>esc(m.people.get(r.party)?.name||((r.kind||r.type)==='sale'?(r.card?'بدون حساب عميل':'عميل نقدي'):(r.kind||r.type)==='buy'?'شراء نقدي':r.name||m.goods.get(r.key)?.name||'—'))
 let toastTimer
 function toast(msg){
   $('#toast').textContent=msg
@@ -368,15 +378,15 @@ function historyResults(person){
  const totals=[['رصيد أول المدة',debtLabel(opening)],[supplier?'صافي المشتريات':'صافي المبيعات',cash(netTotal)],[supplier?'صافي المدفوع':'صافي المقبوض',cash(netCash)],[supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',debtLabel(balance)]]
  const summary='<div class="historyTotals">'+totals.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('')+'</div>'
  const period=from||to?[from?'من '+from:'',to?'حتى '+to:''].filter(Boolean).join(' '):'كل التواريخ'
- const headings=['التاريخ والوقت','الحركة','القيمة','النقدية','تغيّر الدين','الرصيد بعدها','الموظف']
+ const headings=['التاريخ والوقت','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد بعدها','الموظف']
  const rows=visible.map(({row:r,change,balance})=>{
-   const name=r.type==='payment'?(supplier?'سداد للمورد':'سداد'):r.type==='refund'?labelOf(r):types[r.type]+(onCredit(r)?' آجل':' نقدي')
+   const name=r.type==='payment'?(supplier?'سداد للمورد':'سداد'):r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
    const color=r.type==='payment'?'green':r.type==='refund'?'red':'blue'
    const direction=supplier?(r.cash<0?'مدفوع':'مسترد'):(r.cash<0?'مردود':'مقبوض')
    return [
     `<bdi>${esc(r.date)}</bdi><small>${time(r.time)}</small>`,
     pill(name,color)+btn('receipt','<bdi>#'+esc(short(r.id))+'</bdi>','','link',r.id),
-    cash(r.sum),r.cash?cash(Math.abs(r.cash))+'<small>'+direction+'</small>':'—',
+    cash(r.sum),r.card?cash(Math.abs(r.card))+'<small>'+(r.card>0?'بطاقة':'رد للبطاقة')+'</small>':r.cash?cash(Math.abs(r.cash))+'<small>'+direction+'</small>':'—',
     change?pill('<bdi dir="ltr">'+(change>0?'+':'−')+money(Math.abs(change))+'</bdi>',change>0?'orange':'green'):'—',
     debtLabel(balance),esc(r.operator)
    ]
@@ -401,9 +411,17 @@ function people(){
  return heading(nav[view][0],supplier?'اضغط على اسم المورد لعرض سجل التعاملات':'اضغط على اسم العميل لعرض سجل التعاملات',btn('party',supplier?'إضافة مورد':'إضافة عميل','plus','btn primary'))+`<div class="card"><div class="pad">${finder('بحث بالاسم أو الهاتف')}</div><div id="results" class="${supplier?'supplierList':'customerList'}">${peopleTable()}</div></div>`
 }
 let reportPage=0,printingReport=false
+function cardSummary(rows){
+ let paid=0,returned=0
+ for(const r of rows){
+  if(r.card>0)paid+=r.card
+  if(r.card<0)returned-=r.card
+ }
+ return paid||returned?`<div class="tools pad card cardSummary">${icon('credit-card')} بطاقات <b>${cash(paid)}</b> مرتجعات <b>${cash(returned)}</b> صافي البطاقات <b>${cash(paid-returned)}</b> <small>خارج درج النقدية</small></div>`:''
+}
 function reports(){
  const rows=m.journal.filter(r=>r.date>=reportStart&&r.date<=reportEnd&&(has('accounts')||(r.kind||r.type)==='sale'))
-  const summary=has('accounts')?metrics(rows):`<div class="notice">صافي المبيعات ${cash(stats(rows).sale)}</div>`
+  const summary=(has('accounts')?metrics(rows):`<div class="notice">صافي المبيعات ${cash(stats(rows).sale)}</div>`)+cardSummary(rows)
  const filtered=rows.filter(r=>!filter||r.type===filter)
   const pageCount=Math.max(1,Math.ceil(filtered.length/100))
   reportPage=Math.min(reportPage,pageCount-1)
@@ -449,7 +467,7 @@ function accounts(){
  if(!has('accounts'))return heading('المصروفات','مصروفات سجلتها بهذا الحساب',period()+expenseBtn)+quickExpenses()+panel('مصروفاتي','',invoiceTable(rows.filter(r=>r.type==='expense'&&r.actor===session.actor)))
  const balance=(k,sign=1)=>m.parties.filter(p=>p.kind===k).reduce((n,p)=>n+(sign===1?p.balance:p.advance),0)
   const waste=rows.filter(r=>r.type==='waste')
- return heading('الحسابات والأرباح','صافي الربح = المبيعات − تكلفة البضاعة المباعة − المصروفات − التالف والهالك',period()+expenseBtn)+metrics(rows)+
+ return heading('الحسابات والأرباح','صافي الربح = المبيعات − تكلفة البضاعة المباعة − المصروفات − التالف والهالك',period()+expenseBtn)+metrics(rows)+cardSummary(rows)+
  `<div class="tools pad card">مستحقات على العملاء <b>${cash(balance('customer'))}</b> مستحقات للموردين <b>${cash(balance('supplier'))}</b>
   أرصدة دائنة للعملاء <b>${cash(balance('customer',-1))}</b> دفعات مقدمة للموردين <b>${cash(balance('supplier',-1))}</b>
   تكلفة التالف والهالك <b>${cash(waste.reduce((n,r)=>n+r.sum,0))}</b></div>`+
@@ -478,6 +496,9 @@ function productList(){
   const info=pack&&ready?quantityText(units,'كرتونة')+' · '+packLabel(p):quantityLabel(p.stock,p.unit)
   const price=ready?unitPrice(p,pack,isSale(),isWholesale()):null
   const disabled=ready?isSale()&&(units<=0||price==null):!has('product')
+  if(isSale())return `<button class="pick salePick ${pack?'byPack':''}" data-a="${ready?'add':'setupPack'}" data-id="${esc(p.key)}" ${disabled?'disabled':''}>
+   ${productArt(p)}<b>${esc(p.name)}</b><small>${ready?'المتاح '+info:'بدون كرتونة'}</small>
+   <strong>${!ready?(has('product')?'تحديد التعبئة':'غير متاح'):price==null?'الجملة غير محددة':cash(price)}</strong></button>`
   return `<button class="pick ${pack?'byPack':''}" data-a="${ready?'add':'setupPack'}" data-id="${esc(p.key)}" ${disabled?'disabled':''}>
   <span>${esc(p.category)} ${icon(pack?'boxes':'circle-plus',18)}</span><b>${esc(p.name)}</b>
   ${ready?`<strong>${price==null?'الجملة غير محددة':cash(price)}</strong><small>المتاح ${info}</small>`:`<small>${!has('product')?'لم يُحدّد حجم الكرتونة':'تحديد حجم الكرتونة'}</small>`}</button>`
@@ -490,10 +511,17 @@ function assertListed(lines){
 }
 function basketLine(l,i){
  const p=m.goods.get(l.key)
- if(!listed(p))return `<div class="line danger">${esc(l.name)} · صنف محذوف أو غير متاح ${ib('remove','trash-2','حذف',i)}</div>`
+ if(!listed(p)){
+  const message=esc(l.name)+' · صنف محذوف أو غير متاح '+ib('remove','trash-2','حذف',i)
+  return isSale()?`<tr class="line danger"><td colspan="5">${message}</td></tr>`:`<div class="line danger">${message}</div>`
+ }
  const pack=!!l.packSize
  const single=isSale()?unitName(p.unit):'قطعة'
  const selector=p.packSize||pack?`<select class="lineUnit" data-unit="${i}" aria-label="وحدة ${esc(l.name)}">${options([['single',single],['carton','كرتونة × '+(l.packSize||p.packSize)]],pack?'carton':'single')}</select>`:pill(esc(single))
+ if(isSale())return `<tr class="line"><td><strong>${esc(l.name)}</strong>${selector}${pack?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit)}</small>`:''}${saleWarning(p,l)}</td>
+  <td><div class="stepper">${ib('inc','plus','زيادة',i)}<input aria-label="الكمية" type="number" min="${pack||!fractional(l.unit)?1:'.001'}" step="${pack||!fractional(l.unit)?1:'.001'}" data-qty="${i}" value="${qty(l.qty)}">${ib('dec','minus','تقليل',i)}</div></td>
+  <td><input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${has('price')?'':'readonly'} data-price="${i}" value="${l.price/100}"></td>
+  <td><b>${money(lineTotal(l.price,l.qty))}</b></td><td>${ib('remove','trash-2','حذف',i)}</td></tr>`
  return `<div class="line"><div><strong>${esc(l.name)}</strong>${selector}${ib('remove','trash-2','حذف',i)}</div>
  <div><div class="stepper">${ib('inc','plus','زيادة',i)}<input aria-label="الكمية" type="number" min="${!isSale()||pack||!fractional(l.unit)?1:'.001'}" step="${!isSale()||pack||!fractional(l.unit)?1:'.001'}" data-qty="${i}" value="${qty(l.qty)}">${ib('dec','minus','تقليل',i)}</div> ×
  <input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"><b>${cash(lineTotal(l.price,l.qty))}</b></div>
@@ -512,27 +540,66 @@ function creditProblem(){
  return ''
 }
 function paymentSwitch(){
- if(!isSale()||!has('credit')&&!creditSale())return ''
- return `<div class="unitTabs paymentSwitch" role="group" aria-label="طريقة الدفع">
-  <button type="button" data-a="payment" data-id="cash" aria-pressed="${!creditSale()}">نقدي</button>
-  <button type="button" data-a="payment" data-id="credit" aria-pressed="${creditSale()}" ${has('credit')?'':'disabled'}>آجل</button>
- </div>`
+ const symbols={cash:'banknote',card:'credit-card',credit:'clock',partial:'coins'}
+ return '<div class="saleMethods" role="group" aria-label="طريقة الدفع">'+Object.entries(tenders).filter(([id])=>['cash','card'].includes(id)||has('credit')).map(([id,label])=>
+  `<button type="button" data-a="payment" data-id="${id}" aria-pressed="${tender()===id}">${icon(symbols[id],19)}${label}</button>`).join('')+'</div>'
+}
+function discountProblem(){
+ const d=saleDiscount()
+ if(d&&!has('price'))return 'لا تملك صلاحية الخصم. صفّر الخصم للمتابعة.'
+ if(!Number.isSafeInteger(d)||d<0||d>total(cart()))return 'الخصم لازم يكون بين صفر وإجمالي الأصناف.'
+ return ''
+}
+function salesProblem(){
+ const issue=discountProblem()||creditProblem()
+ if(issue)return issue
+ const net=total(cart())-saleDiscount()
+ if(cart().length&&net===0&&tender()!=='cash')return 'اختر نقدي لتسجيل فاتورة إجماليها صفر.'
+ if(cart().length&&net<2&&tender()==='partial')return 'الإجمالي لا يسمح بدفعة جزئية.'
+ return ''
+}
+function updateSaleTotals(){
+ const gross=total(cart()),problem=salesProblem()
+ $('#itemsTotal').innerHTML=cash(gross)
+ $('#netTotal').innerHTML=discountProblem()?'—':cash(gross-saleDiscount())
+ $('#saleIssue').textContent=problem
+ for(const el of document.querySelectorAll('#basket [data-a=checkout]'))el.disabled=!!problem||!cart().length||!cart().every(availableLine)
+}
+function salesBasket(){
+ const items=cart(),gross=total(items),problem=salesProblem(),disable=problem||!items.length||!items.every(availableLine)
+ const priceTabs=`<div class="unitTabs tier" role="group" aria-label="نوع السعر"><button type="button" data-a="tier" data-id="retail" aria-pressed="${!isWholesale()}">قطاعي</button><button type="button" data-a="tier" data-id="wholesale" aria-pressed="${isWholesale()}">جملة</button></div>`
+ return `<div class="billHead"><h2>${icon('receipt-text',20)} بيانات الفاتورة ${pill(items.length)}</h2>${priceTabs}</div>
+ <div class="billParty"><select id="partySelect" aria-label="العميل" ${creditSale()?'required':''}>${options([['',creditSale()?'اختر العميل':tender()==='card'?'بدون حساب عميل':'عميل نقدي'],...m.parties.filter(p=>p.kind==='customer').map(p=>[p.key,p.name])],parties.sale)}</select>
+ ${has('customers')?ib('party','plus','إضافة عميل'):''}${items.length?btn('hold','تعليق','clock','link'):''}${btn('held','المعلّقة ('+desks.sale.held.length+')','','link')}</div>
+ <div class="lines"><table class="billTable"><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th><th aria-label="حذف"></th></tr></thead>
+ <tbody>${items.map(basketLine).join('')}</tbody></table>${items.length?'':empty('اختر صنفًا أو امسح الباركود')}</div>
+ <div class="checkout"><div class="billSubtotal"><span>إجمالي الأصناف</span><strong id="itemsTotal">${cash(gross)}</strong>
+ ${has('price')||saleDiscount()?`<label>خصم (ج.م)<input aria-label="خصم الفاتورة بالجنيه" id="saleDiscount" type="number" min="0" step=".01" max="${gross/100}" value="${saleDiscount()/100}" ${items.length?'':'disabled'}></label>`:''}</div>
+ <div class="billTotal"><strong>المجموع النهائي</strong><b id="netTotal">${discountProblem()?'—':cash(gross-saleDiscount())}</b></div>
+ <div class="methodTitle">طريقة الدفع</div>${paymentSwitch()}<small id="saleIssue" role="status">${problem}</small>
+ <div class="saleActions"><button type="button" class="btn finishSale" data-a="checkout" ${disable?'disabled':''}>${icon('circle-check')}إتمام البيع</button>
+ <button type="button" class="btn printSale" data-a="checkout" data-id="print" ${disable?'disabled':''}>${icon('printer',18)}بيع وطباعة</button>
+ ${items.length?ib('clear','trash-2','إلغاء الفاتورة'):''}</div></div>`
 }
 function basket(){
- const sale=isSale(),items=cart(),sum=total(items),problem=creditProblem()
- const placeholder=creditSale()?'اختر العميل':sale?'عميل نقدي':'شراء نقدي'
- return `<div class="panelHead"><h2>${sale?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${items.length?btn('clear','إفراغ','trash-2','link danger'):''}</div>
+ if(isSale())return salesBasket()
+ const items=cart(),sum=total(items)
+ return `<div class="panelHead"><h2>فاتورة شراء ${pill(items.length)}</h2>${items.length?btn('clear','إفراغ','trash-2','link danger'):''}</div>
  <div class="draftTools">
-  ${sale?`<div class="unitTabs tier" role="group" aria-label="نوع السعر"><button type="button" data-a="tier" data-id="retail" aria-pressed="${!isWholesale()}">قطاعي</button><button type="button" data-a="tier" data-id="wholesale" aria-pressed="${isWholesale()}">جملة</button></div>`:''}
   ${items.length?btn('hold','تعليق','','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
-  <div class="pad tools partyTools">${paymentSwitch()}<select id="partySelect" aria-label="${sale?'العميل':'المورد'}" ${creditSale()?'required':''}>${options([['',placeholder],...m.parties.filter(p=>p.kind===kind()).map(p=>[p.key,p.name])],parties[view])}</select>${!has(sale?'customers':'suppliers')?'':ib('party','plus',sale?'إضافة عميل':'إضافة مورد')}
-  ${problem?`<small class="creditHint" role="status">${problem}</small>`:''}</div>
+  <div class="pad tools partyTools"><select id="partySelect" aria-label="المورد">${options([['','شراء نقدي'],...m.parties.filter(p=>p.kind==='supplier').map(p=>[p.key,p.name])],parties.buy)}</select>${has('suppliers')?ib('party','plus','إضافة مورد'):''}</div>
  <div class="lines">${items.map(basketLine).join('')||empty('اختر صنفًا لبدء الفاتورة')}</div>
  <div class="checkout"><div><strong>الإجمالي</strong><b>${cash(sum)}</b></div>
- <button class="btn primary" data-a="checkout" ${!problem&&items.length&&items.every(availableLine)?'':'disabled'}>${icon('circle-check')}${creditSale()?'إتمام البيع الآجل':sale?'إتمام البيع':'إتمام الشراء'}</button></div>`
+ <button class="btn primary" data-a="checkout" ${items.length&&items.every(availableLine)?'':'disabled'}>${icon('circle-check')}إتمام الشراء</button></div>`
 }
 function pos(){
  const cats=[...new Set(m.products.map(p=>p.category))]
+ if(isSale())return `<div class="salePOS">${productSymbols()}
+  <div class="card basket" id="basket">${basket()}</div>
+  <section class="saleCatalog"><div class="catalogHead"><h1>المبيعات</h1>${unitSwitcher()}${has('product')?btn('edit','إضافة صنف','plus','link'):''}</div>
+  <div class="tools posTools">${finder('ابحث عن صنف بالاسم أو الباركود')}</div>
+  <div class="cats">${['',...cats].map(c=>btn('category',esc(c)||'كل الأصناف','','chip '+(c===category?'selected':''),c)).join('')}</div>
+  <div id="results" class="picks">${productList()}</div></section></div>`
  return heading(isSale()?'كاشير المبيعات':'تسجيل المشتريات',isSale()?'امسح الباركود أو اختر صنفًا من القائمة':'اختر الصنف أو امسح الباركود، ثم حدّد عدد القطع أو الكراتين',has('product')?btn('edit','إضافة صنف','plus','btn ghost'):has('shifts')?btn('go','ورديتي','banknote','btn ghost','shifts'):'')+
  `<div class="pos"><div><div class="tools posTools">${finder()}${unitSwitcher()}</div><div class="cats">${['',...cats].map(c=>btn('category',esc(c)||'الكل','','chip '+(c===category?'selected':''),c)).join('')}</div>
  <div id="results" class="picks">${productList()}</div></div><div class="card basket" id="basket">${basket()}</div></div>`
@@ -607,6 +674,13 @@ function addItem(key,pack,count=1){
   cart().push(line)
  }
  saveDesk();$('#basket').innerHTML=basket()
+ if(isSale()){
+  const rows=$('.billTable tbody').rows
+  const line=rows[i===-1?rows.length-1:i]
+  const area=$('#basket .lines')
+  const bottom=line.getBoundingClientRect().bottom-area.getBoundingClientRect().bottom
+  if(bottom>0)area.scrollTop+=bottom
+ }
 }
 function switchLine(i,pack){
  const old=cart()[i]
@@ -805,8 +879,10 @@ function packDetails(d){
  return {packSize:Number(d.packSize),packWholesale:d.packWholesale===''?null:amount(d.packWholesale),packCode:d.packCode.trim(),packPrice:d.packPrice===''?null:amount(d.packPrice),packCost:d.packCost===''?null:amount(d.packCost)}
 }
 function paymentFields(sum){
- if(creditSale())return field('المبلغ المدفوع الآن','paid',0,'number',`min="0" max="${(sum-1)/100}" step=".01" required`)+
-  `<p class="hint">اتركه صفرًا لتسجيل المبلغ كله على الحساب، أو أدخل الدفعة المقدمة.</p>
+ if(isSale()&&tender()==='card')return '<p class="notice">تأكّد من نجاح الدفع على ماكينة البطاقة قبل الحفظ. البرنامج يسجّل المبلغ فقط ولا يضيفه لدرج النقدية.</p>'
+ if(isSale()&&tender()==='credit')return `<div class="notice creditPreview">آجل بالكامل على حساب العميل <strong>${cash(sum)}</strong></div>`
+ if(isSale()&&tender()==='partial')return field('المدفوع نقدًا الآن','paid','','number',`min=".01" max="${(sum-1)/100}" step=".01" required autofocus`)+
+  `<p class="hint">أدخل الجزء النقدي. يُسجّل الباقي آجلًا على حساب العميل.</p>
    <div class="notice creditPreview" aria-live="polite">المتبقي على العميل من الفاتورة <strong id="creditDue">${cash(sum)}</strong></div>`
  if(isSale())return '<p>دفع نقدي بالكامل</p>'
  if(!parties.buy)return '<p>دفع نقدي بالكامل. لتسجيل المشتريات على حساب مورد اختر اسمه من الفاتورة.</p>'
@@ -815,29 +891,30 @@ function paymentFields(sum){
   <div class="notice creditPreview" aria-live="polite">المتبقي للمورد من الفاتورة <strong id="creditDue">${cash(0)}</strong></div>`
 }
 function previewCredit(input){
- const sum=total(cart())
+ const sum=total(cart())-saleDiscount()
  const paid=amount(input.value)
  if(view==='buy'){
   $('#creditDue').innerHTML=input.value===''||!input.validity.valid||paid<0||paid>sum?'أدخل مبلغًا من صفر حتى الإجمالي':cash(sum-paid)
   return
  }
- const error=input.value===''||!input.validity.valid||paid<0?'أدخل مبلغًا صحيحًا من صفر لأقل من الإجمالي':''
+ const error=input.value===''||!input.validity.valid||paid<=0?'أدخل مبلغًا أكبر من صفر وأقل من الإجمالي':''
  $('#creditDue').innerHTML=paid>=sum?'للدفع بالكامل اختر نقدي':error||cash(sum-paid)
 }
-function checkout(){
+function checkout(print=false){
  saveDesk()
  assertAvailable(cart())
- const problem=creditProblem()
+ const problem=isSale()?salesProblem():''
  if(problem)throw Error(problem)
- const n=total(cart())
- if(creditSale()&&!n)throw Error('البيع الآجل يحتاج إجماليًا أكبر من صفر')
+ const n=total(cart())-saleDiscount()
  if(!admin()&&isSale()&&!ownShift())return openTill()
  if(currentShift()&&!ownShift())throw Error('أغلق وردية الموظف السابق من شاشة الورديات')
- dialog(creditSale()?'تأكيد البيع الآجل':isSale()?'تأكيد البيع':'تأكيد الشراء',`<h3>${personName({party:parties[view],type:view})}</h3>
+ dialog(isSale()?'تأكيد البيع · '+esc(tenders[tender()]):'تأكيد الشراء',`<h3>${personName({party:parties[view],type:view,card:isSale()&&tender()==='card'})}</h3>
  ${isSale()?cart().map(l=>saleWarning(m.goods.get(l.key),l)?`<p>${esc(l.name)} · ${saleWarning(m.goods.get(l.key),l)}</p>`:'').join(''):''}
   ${cart().some(l=>l.packSize)?table(['الصنف','الكمية','الإجمالي'],cart().map(l=>[esc(l.name),invoiceQty(l),cash(lineTotal(l.price,l.qty))])):''}
+ ${saleDiscount()?`<p>إجمالي الأصناف ${cash(total(cart()))} · الخصم ${cash(saleDiscount())}</p>`:''}
  <div class="total">الإجمالي <b>${cash(n)}</b></div>
- ${paymentFields(n)}`,'invoice',creditSale()?'تسجيل البيع الآجل':'تأكيد وحفظ')
+ ${paymentFields(n)}`,'invoice',print?'تأكيد وحفظ وطباعة':'تأكيد وحفظ')
+ if(print)modal.querySelector('form').dataset.print='yes'
 }
 function invoiceQty(l){
  return quantityLabel(l.qty,l.packSize?'كرتونة':l.unit)
@@ -873,12 +950,14 @@ function invoiceBody(r,title){
      <div>التاريخ <bdi>${r.date}</bdi> <bdi>${time(r.time)}</bdi></div>
      <div>${sale?'العميل':'المورد'} <bdi>${personName(r)}</bdi></div>
      <div>الموظف <bdi>${esc(r.operator)}</bdi></div>
-     ${!refund?`<div>طريقة الدفع <bdi>${onCredit(r)?'آجل':'نقدي'}</bdi></div>`:''}
+     ${!refund?`<div>طريقة الدفع <bdi>${paymentLabel(r)}</bdi></div>`:''}
    </div>
    ${refund?`<div class="invoiceReturn">الفاتورة الأصلية ${btn('receipt',esc(short(r.original)),'','link',r.original)} · ${esc(r.reason)}</div>`:''}
+   ${refund&&m.invoices.get(r.original)?.discount?'<div class="invoiceReturn">إجمالي كل صنف بعد نصيبه من خصم الفاتورة الأصلية</div>':''}
    ${invoiceItems(r.lines)}
    <footer class="invoiceSummary">
-     <div><span>${refund?'المردود نقدًا':'المدفوع'}</span><strong>${cash(r.paid)}</strong></div>
+     ${r.discount?`<div><span>إجمالي الأصناف</span><strong>${cash(r.sum+r.discount)}</strong></div><div><span>الخصم</span><strong>${cash(r.discount)}</strong></div>`:''}
+     <div><span>${r.card?(refund?'المردود للبطاقة':'المدفوع بالبطاقة'):refund?'المردود نقدًا':'المدفوع'}</span><strong>${cash(r.paid)}</strong></div>
      <div><span>${refund?'تسوية الدين':'المتبقي وقت الإصدار'}</span><strong>${cash(r.sum-r.paid)}</strong></div>
      <div class="invoiceTotal"><span>${refund?'إجمالي المرتجع':'إجمالي الفاتورة'}</span><strong>${cash(r.sum)}</strong></div>
      ${status?`<div>${status}</div>`:''}
@@ -949,12 +1028,13 @@ function showAudit(){
 function auditResults(query,limit=100){
  const labels={phone:'الهاتف',owner:'المدير',name:'الاسم',active:'حالة الحساب',role:'الدور',permissions:'الصلاحيات',password:'كلمة المرور',recovery:'الاسترجاع',device:'الربط',resolve:'مراجعة',close:'إغلاق وردية',code:'الباركود',packCode:'باركود الكرتونة',packSize:'عدد القطع',packPrice:'قطاعي الكرتونة',packWholesale:'جملة الكرتونة',packCost:'تكلفة الكرتونة',price:'سعر القطاعي',wholesale:'سعر الجملة',unit:'وحدة المخزون',category:'القسم',cost:'تكلفة الوحدة',stock:'تسوية المخزون',waste:'التالف والهالك',override:'سعر البيع بالفاتورة',min:'حد التنبيه',expiry:'تاريخ انتهاء رصيد البداية'}
  labels.productStatus='حالة الصنف'
+ labels.discount='خصم الفاتورة'
  const display=(k,v)=>{
    if(v==null||v==='')return '—'
    if(k==='permissions')return v.map(x=>rules.find(r=>r[0]===x)?.[1]||x).join('، ')
    if(k==='role')return ({manager:'الأدمن الرئيسي',admin:'أدمن',cashier:'كاشير',employee:'موظف'})[v]||v
    if(k==='active')return v?'نشط':'متوقف'
-   if(['price','packPrice','wholesale','packWholesale','cost','packCost','override'].includes(k))return money(v)+' ج.م'
+   if(['price','packPrice','wholesale','packWholesale','cost','packCost','override','discount'].includes(k))return money(v)+' ج.م'
    return String(v)
  }
  const rows=[]
@@ -1002,7 +1082,7 @@ function help(){
  <h2>الصلاحية والتالف</h2><p>أدخل تاريخ انتهاء الرصيد الافتتاحي في بيانات الصنف، ثم تاريخ الدفعة في كل فاتورة شراء. سجّل دفعات الصنف بالوحدة نفسها وتواريخ مختلفة في فواتير منفصلة. يظهر التنبيه قبل ٣٠ يومًا وعند الانتهاء. لتسجيل خسارة من المخزون، اختر تالف / هالك بجوار الصنف وحدّد الدفعة والسبب.</p>
  <h2>الكراتين والقطع</h2><p>عند إضافة صنف اختَر قطعة أو كرتونة. للكرتونة أدخل عدد القطع فيها والأسعار والرصيد وحد التنبيه بالكراتين. راجع حساب القطعة قبل الحفظ. عند التعديل يمكنك تعديل أسعار القطعة والكرتونة بشكل مستقل. في المشتريات حدّد عدد القطع أو عدد الكراتين لكل إضافة، حتى عند مسح الباركود. في المبيعات يضيف المسح الصنف بالوحدة المختارة، ولو عنده باركودان يضيف كل باركود الوحدة الخاصة به.</p>
  <h2>الأصناف والبيع</h2><p>أضف الأصناف ورصيد البداية في المخزون. اضغط «مسح باركود» لاستخدام الكاميرا، أو استخدم قارئ الباركود المضبوط على Enter. الصنف المسجّل يدخل الفاتورة تلقائيًا. الباركود الجديد يفتح إضافة صنف لو عندك الصلاحية. تقدر تمسح باركود القطعة والكرتونة من الزر بجوار كل حقل. عدّل الكمية أو سعر الوحدة داخل الفاتورة.</p>
- <h2>البيع الآجل والتحصيل</h2><p>اختر «آجل» في فاتورة البيع وحدّد العميل. عند إتمام البيع اترك المدفوع صفرًا أو أدخل الدفعة المقدمة. راجع المتبقي قبل الحفظ. للتحصيل لاحقًا افتح «العملاء» واضغط «سداد» بجوار العميل. البيع الآجل وتحصيل الديون لهما صلاحيتان منفصلتان.</p>
+ <h2>الدفع والخصم</h2><p>«نقدي» يسجّل المبلغ في الدرج. «بطاقة» يسجّل التحصيل أو الرد خارج الدرج بعد تنفيذه على الماكينة. اختر «آجل» لتحميل كامل الفاتورة على العميل أو «دفع جزئي» وأدخل الجزء النقدي عند التأكيد. لتحصيل الباقي افتح «العملاء» واضغط «سداد». خصم الفاتورة بالجنيه متاح لمن يملك صلاحية تغيير السعر، ويُراعى في المرتجعات.</p>
  <h2>سجل تعاملات العميل</h2><p>من «العملاء» اضغط اسم العميل لمراجعة مشترياته وسداداته ومرتجعاته والرصيد بعد كل حركة. حدّد التواريخ لطباعة كشف الفترة أو اضغط رقم الحركة لعرض تفاصيلها. اختَر اسم العميل عند البيع النقدي أيضًا عشان تظهر الفاتورة في سجله.</p>
  <h2>حسابات الموردين</h2><p>اختر اسم المورد في فاتورة الشراء حتى لو هتدفع بالكامل. عند التأكيد أدخل المدفوع الآن أو اختر «آجل بالكامل». من «الموردون» اضغط اسم المورد لعرض المشتريات والدفعات والمرتجعات والرصيد بعد كل حركة. حدّد الفترة للطباعة أو اختر «سداد للمورد» لدفع جزء من المستحق الحالي أو كله.</p>
  <h2>المصروفات الثابتة</h2><p>من الحسابات اختَر بندًا مثل الإيجار أو الكهرباء، وأدخل المبلغ أو استخدم آخر قيمة بعد مراجعة تاريخها. اضغط «حفظ المصروف» لتسجيله مرة واحدة. مفيش خصم تلقائي كل شهر. لأي بند تاني اضغط «تسجيل مصروف» واكتب اسمه.</p>
@@ -1079,7 +1159,7 @@ function mayAct(a,id){
  if(a==='reuseExpense')return has('expense')
  if(['historyPage','historyBack','historyReset'].includes(a))return !!historyParty()
  if(a==='purchasePaid')return view==='buy'&&has('buy')
- if(a==='payment')return isSale()&&has('sale')&&(id==='cash'||has('credit'))
+ if(a==='payment')return isSale()&&has('sale')&&(['cash','card'].includes(id)||has('credit'))
  if(a==='scan')return id?has('product'):scanView()&&has(view)
  if(['go','menu','close','print','profile','logout','sync','receipt'].includes(a))return true
  if(['tier','hold','held','resume','discard','category','mode','add','inc','remove','dec','clear','checkout'].includes(a))return isPos()&&has(view)
@@ -1187,7 +1267,7 @@ async function action(a,id){
  case 'mode':
   if(!isSale())return
   cartonMode[view]=id==='carton';saveDesk()
-  $('.posTools .unitTabs').outerHTML=unitSwitcher()
+  $('.catalogHead .unitTabs').outerHTML=unitSwitcher()
   $('#results').innerHTML=productList()
   if(innerWidth>850)$('#query').focus()
   return
@@ -1198,10 +1278,11 @@ async function action(a,id){
   const l=cart()[+id]
   if(a==='remove'||l.qty<=1000)cart().splice(cart().indexOf(l),1)
   else l.qty-=1000
+  if(isSale()&&!cart().length)desks.sale.active.discount=0
   saveDesk();$('#basket').innerHTML=basket();return
  }
  case 'clear':if(confirm('إفراغ الفاتورة الحالية؟')){setDraft(view,freshDraft());saveDesk();render()}return
- case 'checkout':return checkout()
+ case 'checkout':return checkout(id==='print')
  case 'sync':await db.sync(refresh);return
  case 'unlink':
   if(confirm('فصل المزامنة والإبقاء على بيانات المتجر بهذا الجهاز؟')){await db.update(s=>s.config=null);render()}
@@ -1247,6 +1328,13 @@ document.addEventListener('click',ev=>{
  if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
 })
 document.addEventListener('input',e=>{
+ if(e.target.id==='saleDiscount'&&isSale()){
+  const input=e.target
+  const value=input.validity.badInput||input.validity.stepMismatch?-1:amount(input.value)
+  desks.sale.active.discount=value
+  try{saveDesk();updateSaleTotals()}catch(err){showError(err)}
+  return
+ }
  if(e.target.matches('[data-form=expense] [name=name]'))$('.reuseExpense')?.remove()
  if(e.target.name==='paid'&&$('#creditDue'))previewCredit(e.target)
  if(e.target.closest('[data-form="purchaseChoice"]'))previewPurchase(e.target.form)
@@ -1310,8 +1398,12 @@ document.addEventListener('change',async e=>{
    const equivalent=el.closest('.line').querySelector('.equivalent')
    if(equivalent)equivalent.textContent='يعادل '+quantityText(qty(stockQty(l)),l.baseUnit||l.unit)
    el.value=el.dataset.price?l.price/100:qty(l.qty)
-   el.closest('.line').querySelector('b').innerHTML=cash(lineTotal(l.price,l.qty))
-   $('.checkout b').innerHTML=cash(total(cart()));saveDesk()
+   el.closest('.line').querySelector('b').innerHTML=(isSale()?money:cash)(lineTotal(l.price,l.qty))
+   if(isSale()){
+     if($('#saleDiscount'))$('#saleDiscount').max=total(cart())/100
+     updateSaleTotals()
+   }else $('.checkout b').innerHTML=cash(total(cart()))
+   saveDesk()
   }
  }catch(err){showError(err)}
 })
@@ -1458,20 +1550,20 @@ document.addEventListener('submit',async e=>{
    }
    case 'count':event=stamp('count',{key:d.id,before:+d.before,after:Math.round(d.after*1000)});break
    case 'invoice':{
-    const lines=structuredClone(cart()),sum=total(lines)
+    const lines=structuredClone(cart()),sum=total(lines)-saleDiscount()
     // A draft may predate the owner's correction of a numeric label to "قطعة".
     for(const line of lines){
      const field=line.packSize?'baseUnit':'unit'
      if(!hasUnitName(line[field])&&m.goods.get(line.key)?.unit==='قطعة')line[field]='قطعة'
     }
-    const problem=creditProblem()
+    const problem=isSale()?salesProblem():''
     if(problem)throw Error(problem)
-    const paid=d.paid===undefined?sum:amount(d.paid)
-    if(creditSale()&&(d.paid===''||!Number.isSafeInteger(paid)||paid<0||paid>=sum))throw Error('أدخل دفعة أقل من الإجمالي أو اختر نقدي')
-    if(isSale()&&!creditSale()&&paid!==sum)throw Error('اختر آجل لتسجيل دفعة جزئية')
+    const paid=isSale()&&tender()==='credit'?0:d.paid===undefined?sum:amount(d.paid)
+    if(isSale()&&tender()==='partial'&&(!Number.isSafeInteger(paid)||paid<=0||paid>=sum))throw Error('أدخل دفعة أكبر من صفر وأقل من الإجمالي')
+    if(isSale()&&!creditSale()&&paid!==sum)throw Error('اختر دفع جزئي لتسجيل دفعة نقدية والباقي آجل')
     if(paid>sum)throw Error('المدفوع أكبر من الإجمالي')
     saveDesk()
-    event={...stamp(view,{lines,paid,party:parties[view]}),id:desks[view].active.id}
+    event={...stamp(view,{lines,paid,party:parties[view],...(isSale()?{method:tender(),discount:saleDiscount()}:{})}),id:desks[view].active.id}
     break
    }
   }
@@ -1485,7 +1577,10 @@ document.addEventListener('submit',async e=>{
     catch(err){toast('تم حفظ الصنف، ولم يُضف للفاتورة. '+err.message)}
     if(innerWidth>850)$('#query').focus()
   }
-  else if(type==='invoice'||type==='refund')receipt(event.id)
+  else if(type==='invoice'||type==='refund'){
+   receipt(event.id)
+   if(type==='invoice'&&form.dataset.print==='yes')window.print()
+  }
   else if(type==='productStatus')toast(event.archived?'تم نقل الصنف إلى المحذوفات':'تم استرجاع الصنف إلى المخزون')
   else if(nextReport)tillReport(nextReport)
   else toast('تم الحفظ')
@@ -1706,7 +1801,7 @@ function shifts(){
  esc(x.operator),day(x.time)+' · '+time(x.time),x.close?pill('مغلقة','blue'):pill('مفتوحة','green'),cash(x.expected),x.close?cash(x.close.amount):'—',x.close?pill(cash(x.difference),x.difference?'orange':'green'):'—',btn('tillReport','التفاصيل','eye','link',x.id)])),'history')
 }
 function tillRows(s){
- return table(['الحركة','رقم العملية','الوقت','تأثيرها على الدرج'],[...s.rows].reverse().map(r=>[labelOf(r),btn('receipt','#'+esc(short(r.id)),'','link',r.id),time(r.time),pill(cash(r.cash),r.cash>=0?'green':'red')]))
+ return cardSummary(s.rows)+table(['الحركة','رقم العملية','الوقت','تأثيرها على الدرج'],[...s.rows].reverse().map(r=>[labelOf(r),btn('receipt','#'+esc(short(r.id)),'','link',r.id),time(r.time),pill(cash(r.cash),r.cash>=0?'green':'red')]))
 }
 function openTill(){
  if(currentShift())throw Error('فيه وردية مفتوحة على الجهاز. راجع شاشة الورديات')
@@ -1762,7 +1857,8 @@ function refundForm(id){
   ${l.packSize?`<select aria-label="وحدة المرتجع" data-refund-unit="${i}">${options([[l.packSize,'كرتونة'],[1,unitName(l.baseUnit)]],factor)}</select>`:''}
   <input type="number" aria-label="كمية المرتجع" min="0" max="${Math.floor(left/factor)/1000}" step="${l.packSize||!fractional(l.unit)?1:'.001'}" data-left="${left}" data-factor="${factor}" data-original="${r.returned[i]}" data-index="${i}" value="0" required></div>`
  }).join('')}
- <div class="pad"></div>${currentShift()?'<p class="hint">ستُسجّل الحركة النقدية في وردية '+esc(currentShift().operator)+'</p>':''}${field('سبب الإرجاع','reason','','text','required')}
+ <div class="pad"></div>${r.discount?'<p class="hint">قيمة المرتجع محسوبة بعد خصم الفاتورة الأصلية.</p>':''}
+ ${r.card?'<p class="hint">ردّ البطاقة خارج درج النقدية.</p>':currentShift()?'<p class="hint">ستُسجّل الحركة النقدية في وردية '+esc(currentShift().operator)+'</p>':''}${field('سبب الإرجاع','reason','','text','required')}
  <div id="quote" class="notice">حدّد الكمية المطلوبة للإرجاع</div>`,'refund','تأكيد المرتجع')
 }
 function quoteFrom(form){
@@ -1772,13 +1868,13 @@ function quoteFrom(form){
  })).filter(x=>x.qty)
  const original=form.elements.id.value
  const {source,amount,paid,credit}=refundQuote(m,original,items)
- return {original,amount,paid,credit,items,sale:source.type==='sale'}
+ return {original,amount,paid,credit,items,sale:source.type==='sale',card:!!source.card}
 }
 function previewRefund(){
  const form=modal.querySelector('form')
  try{
   const q=quoteFrom(form)
-  $('#quote').innerHTML=`<div class="stack tillSummary"><div>قيمة المرتجع <b>${cash(q.amount)}</b></div><div>خصم من الدين <b>${cash(q.credit)}</b></div><div>${q.sale?'نردّ للعميل نقدًا':'نستلم من المورد نقدًا'} <b>${cash(q.paid)}</b></div></div>`
+  $('#quote').innerHTML=`<div class="stack tillSummary"><div>قيمة المرتجع <b>${cash(q.amount)}</b></div><div>خصم من الدين <b>${cash(q.credit)}</b></div><div>${q.card?'ردّ عبر ماكينة البطاقة':q.sale?'نردّ للعميل نقدًا':'نستلم من المورد نقدًا'} <b>${cash(q.paid)}</b></div>${q.card?'<small>نفّذ الرد على الماكينة قبل التأكيد.</small>':''}</div>`
   form.dataset.paid=q.paid
  }catch(err){$('#quote').textContent=err.message}
 }

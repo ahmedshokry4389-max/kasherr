@@ -91,7 +91,7 @@ try{
  await p.fill('#query','951');await p.press('#query','Enter')
  assert.equal(await p.locator('.line').count(),1)
  assert.equal(await p.locator('[data-price]').getAttribute('readonly'),'')
- await click('[data-a=payment][data-id=credit]')
+ await click('[data-a=payment][data-id=partial]')
  assert.equal(await p.isDisabled('[data-a=checkout]'),true)
  await p.selectOption('#partySelect',{index:1})
  await button('checkout');await fill('paid','8');await submit();await p.waitForSelector('.receipt')
@@ -240,6 +240,8 @@ try{
  await nav('shifts');await button('openTill');await submit();await done()
  await nav('sale');await click('.pick')
  assert.equal(await p.locator('[data-a=payment][data-id=credit]').count(),0)
+ assert.equal(await p.locator('[data-a=payment][data-id=partial],#saleDiscount').count(),0)
+ assert.equal(await p.locator('[data-a=payment][data-id=card]').count(),1)
  await p.selectOption('#partySelect',{index:1})
  await button('checkout')
  assert.equal(await p.locator('[name=paid]').count(),0)
@@ -272,7 +274,7 @@ try{
  assert.equal(await p.locator('tbody tr').count(),3)
  await shot('staff-admin')
  assert.deepEqual(errors,[])
- console.log('Custom permissions, limited stock, expenses only, cash-only checkout, forced re-login, delegated admin and mobile layout OK')
+ console.log('Custom permissions, limited stock, expenses only, checkout without credit or discount, forced re-login, delegated admin and mobile layout OK')
 }catch(e){
  if(p){
   console.log((await p.locator('body').innerText()).slice(-700))
