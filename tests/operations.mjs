@@ -20,7 +20,7 @@ const nav=k=>click('nav [data-id="'+k+'"]')
 const button=k=>click('[data-a="'+k+'"]')
 const submit=()=>click('dialog form button:not([type=button])')
 const done=()=>p.waitForSelector('dialog',{state:'hidden'})
-const shot=name=>p.screenshot({path:name+'.png'})
+const shot=name=>p.screenshot({path:'test-results/'+name+'.png'})
 const password=randomUUID()
 async function device(){
  p=await browser.newPage({viewport:{width:1366,height:850}})

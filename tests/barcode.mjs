@@ -84,7 +84,7 @@ try{
  await fill('code','')
  await camera('[data-a=scan][data-id=code]')
  assert.equal(await value('[name=code]'),ean)
- await page.screenshot({path:'barcode-product.png'})
+ await page.screenshot({path:'test-results/barcode-product.png'})
  await save()
  console.log('Offline EAN-13 camera, product form, pack field, denied permission fallback OK')
  await nav('sale')
@@ -127,7 +127,7 @@ try{
  await page.setViewportSize({width:390,height:844})
  await page.waitForTimeout(3800)
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
- await page.screenshot({path:'barcode-sale-mobile.png'})
+ await page.screenshot({path:'test-results/barcode-sale-mobile.png'})
  await page.evaluate(()=>window.blankCamera=true)
  await click('.scanBtn')
  await page.waitForFunction(()=>document.querySelector('#scanner p')?.textContent.includes('وجّه'))
@@ -141,7 +141,7 @@ try{
  await page.evaluate(()=>window.blankCamera=false)
  await page.waitForFunction(()=>document.querySelector('#scanner p')?.textContent.includes('وجّه'))
  await page.waitForTimeout(550)
- await page.screenshot({path:'barcode-camera.png'})
+ await page.screenshot({path:'test-results/barcode-camera.png'})
  await page.fill('#scanInput','')
  await page.waitForSelector('#scanner',{state:'detached'})
  assert.equal(await value('[data-qty]'),'4')
@@ -151,7 +151,7 @@ try{
  console.log('Stock lookup, inventory, mobile layout, cancel, stream cleanup, no duplicate scans OK')
 }catch(err){
  console.log((await page.innerText('body')).slice(-650))
- await page.screenshot({path:'barcode-fail.png'})
+ await page.screenshot({path:'test-results/barcode-fail.png'})
  throw err
 }finally{
  await browser.close()

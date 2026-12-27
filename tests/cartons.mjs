@@ -47,7 +47,7 @@ try{
  await p.waitForSelector('[data-a=unlink]')
  await nav('stock');await button('edit')
  for(const [k,v] of Object.entries({name:'عصير برتقال',open:0,price:10,cost:6,code:110,packSize:12,packPrice:110,packCode:120}))await p.fill('dialog [name='+k+']',String(v))
- await p.screenshot({path:'carton-form.png'})
+ await p.screenshot({path:'test-results/carton-form.png'})
  await submit();await done()
  await nav('buy');await click('[data-id=carton]');await click('.pick')
  await p.fill('[data-qty]','3');await p.press('[data-qty]','Tab')
@@ -65,11 +65,11 @@ try{
  assert.match(await p.innerText('#toast'),/المخزون/)
  assert.match(await p.innerText('.checkout'),/250.00/)
  await p.waitForTimeout(3700)
- await p.screenshot({path:'carton-sale.png'})
+ await p.screenshot({path:'test-results/carton-sale.png'})
  await p.setViewportSize({width:390,height:844})
  await p.waitForTimeout(350)
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
- await p.screenshot({path:'carton-mobile.png',fullPage:true})
+ await p.screenshot({path:'test-results/carton-mobile.png',fullPage:true})
  await p.setViewportSize({width:1380,height:900})
  const receipt=await checkout()
  assert.match(receipt,/2 كرتونة/)
@@ -120,7 +120,7 @@ try{
  console.log('Carton purchasing, mixed invoice, stock limit, piece refund, remaining refund, barcode and offline sync OK')
 }catch(e){
  console.log((await p.locator('body').innerText()).slice(-900))
- await p.screenshot({path:'carton-fail.png'})
+ await p.screenshot({path:'test-results/carton-fail.png'})
  throw e
 }finally{
  await browser.close()

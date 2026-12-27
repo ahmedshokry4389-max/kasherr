@@ -1,12 +1,17 @@
-node_modules/
+# Local store, backups and credentials
 data/
-*.zip
-*.png
+backups/
 .env
 .env.*
 *.sqlite*
 shop-key.txt
 baqala-*.json
-*.log
 .railway/
 
+# Developer tools and generated files
+node_modules/
+test-results/
+*.log
+*.zip
+*.png
+/*.pdf

@@ -116,7 +116,7 @@ try{
  for(const k of ['reports','accounts','help','suppliers','home'])await nav(a,k)
  await a.setViewportSize({width:390,height:844})
  await a.waitForTimeout(400)
- await a.screenshot({path:'mobile-live.png'})
+ await a.screenshot({path:'test-results/mobile-live.png'})
  assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await nav(b,'settings')
  await stockIs(b,500)
