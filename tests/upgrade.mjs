@@ -60,6 +60,8 @@ try{
  await nav('stock');await action('waste');await fill({qty:2,reason:'تلف العبوة'});await save();await done()
  assert.deepEqual(await state(),[11000,2,7200,22200])
  await nav('buy');await click('.pick')
+ await p.check('[name=purchaseUnit][value=single]')
+ await save();await done()
  await p.fill('[data-expiry]','2030-05-22')
  await action('hold');await action('held');await action('resume')
  assert.equal(await p.inputValue('[data-expiry]'),'2030-05-22')

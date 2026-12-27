@@ -92,6 +92,8 @@ try{
  await close()
  await nav('buy')
  await scan('2009')
+ await page.check('[name=purchaseUnit][value=carton]')
+ await submit()
  await page.fill('[data-price]','83.25');await page.press('[data-price]','Tab')
  await paid()
  assert.deepEqual(await headers(),['الصنف','الكمية','سعر الكرتونة','الإجمالي'])

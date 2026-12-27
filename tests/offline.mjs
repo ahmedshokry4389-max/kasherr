@@ -87,6 +87,8 @@ try{
  await stockIs(a,0)
  await nav(a,'buy')
  await click(a,'.pick')
+ await a.check('[name=purchaseUnit][value=single]')
+ await submit(a)
  await click(a,'[data-a=checkout]')
  await submit(a)
  await a.waitForSelector('.receipt')

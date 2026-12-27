@@ -79,7 +79,7 @@ const freshDraft=()=>({id:uid(),lines:[],party:'',wholesale:false,carton:false})
 function setDraft(k,d){
  carts[k]=d.lines
  parties[k]=d.party
- cartonMode[k]=d.carton
+ cartonMode[k]=k==='sale'&&d.carton
  desks[k].active=d
 }
 function loadDesk(k){
@@ -336,11 +336,12 @@ function stockBreakdown(p){
  return `<small class="stockPack">${quantityText(cartons,'كرتونة')}${remaining?' + '+quantityLabel(remaining,p.unit):''}</small>`
 }
 function unitSwitcher(){
+ if(!isSale())return ''
  return `<div class="unitTabs" role="group" aria-label="إضافة الأصناف">
  ${[false,true].map(pack=>`<button type="button" aria-pressed="${pack===cartonMode[view]}" data-a="mode" data-id="${pack?'carton':'single'}">${icon(pack?'boxes':'package',17)} ${pack?'بالكرتونة':'بالقطعة'}</button>`).join('')}</div>`
 }
 function productList(){
- const pack=cartonMode[view]
+ const pack=isSale()&&cartonMode.sale
  return goods().map(p=>{
   const ready=!pack||!!p.packSize
   const units=pack&&ready?Math.floor(p.stock/(p.packSize*1000)):qty(p.stock)
@@ -356,12 +357,13 @@ function basketLine(l,i){
  const p=m.goods.get(l.key)
  if(!p)return `<div class="line">${esc(l.name)} · صنف غير متاح ${ib('remove','trash-2','حذف',i)}</div>`
  const pack=!!l.packSize
- const selector=p.packSize||pack?`<select class="lineUnit" data-unit="${i}" aria-label="وحدة ${esc(l.name)}">${options([['single',unitName(p.unit)],['carton','كرتونة × '+(l.packSize||p.packSize)]],pack?'carton':'single')}</select>`:pill(esc(unitName(l.unit)))
+ const single=isSale()?unitName(p.unit):'قطعة'
+ const selector=p.packSize||pack?`<select class="lineUnit" data-unit="${i}" aria-label="وحدة ${esc(l.name)}">${options([['single',single],['carton','كرتونة × '+(l.packSize||p.packSize)]],pack?'carton':'single')}</select>`:pill(esc(single))
  return `<div class="line"><div><strong>${esc(l.name)}</strong>${selector}${ib('remove','trash-2','حذف',i)}</div>
- <div><div class="stepper">${ib('inc','plus','زيادة',i)}<input aria-label="الكمية" type="number" min="${pack||!fractional(l.unit)?1:'.001'}" step="${pack||!fractional(l.unit)?1:'.001'}" data-qty="${i}" value="${qty(l.qty)}">${ib('dec','minus','تقليل',i)}</div> ×
+ <div><div class="stepper">${ib('inc','plus','زيادة',i)}<input aria-label="الكمية" type="number" min="${!isSale()||pack||!fractional(l.unit)?1:'.001'}" step="${!isSale()||pack||!fractional(l.unit)?1:'.001'}" data-qty="${i}" value="${qty(l.qty)}">${ib('dec','minus','تقليل',i)}</div> ×
  <input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"><b>${cash(lineTotal(l.price,l.qty))}</b></div>
  ${isSale()?saleWarning(p,l):`<label class="lineExpiry">انتهاء الصلاحية<input type="date" data-expiry="${i}" value="${esc(l.expiry)}"></label>`}
-  ${pack?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit)}</small>`:''}</div>`
+  ${pack||!isSale()&&unitName(p.unit)!=='قطعة'?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}</div>`
 }
 function saleWarning(p,l){
  const date=p.lots[0]?.expiry
@@ -381,7 +383,7 @@ function basket(){
 }
 function pos(){
  const cats=[...new Set(m.products.map(p=>p.category))]
- return heading(isSale()?'كاشير المبيعات':'تسجيل المشتريات','امسح الباركود أو اختر صنفًا من القائمة',has('product')?btn('edit','إضافة صنف','plus','btn ghost'):has('shifts')?btn('go','ورديتي','banknote','btn ghost','shifts'):'')+
+ return heading(isSale()?'كاشير المبيعات':'تسجيل المشتريات',isSale()?'امسح الباركود أو اختر صنفًا من القائمة':'اختر الصنف أو امسح الباركود، ثم حدّد عدد القطع أو الكراتين',has('product')?btn('edit','إضافة صنف','plus','btn ghost'):has('shifts')?btn('go','ورديتي','banknote','btn ghost','shifts'):'')+
  `<div class="pos"><div><div class="tools posTools">${finder()}${unitSwitcher()}</div><div class="cats">${['',...cats].map(c=>btn('category',esc(c)||'الكل','','chip '+(c===category?'selected':''),c)).join('')}</div>
  <div id="results" class="picks">${productList()}</div></div><div class="card basket" id="basket">${basket()}</div></div>`
 }
@@ -390,17 +392,64 @@ function assertAvailable(lines){
 }
 function setQuantity(i,n){
  const line=cart()[i]
- if(!Number.isSafeInteger(n)||n<=0||!validQty(line.unit,n))throw Error('أدخل كمية صحيحة')
+ if(!Number.isSafeInteger(n)||n<=0||!validQty(line.unit,n)||view==='buy'&&n%1000)throw Error('أدخل كمية صحيحة')
  assertAvailable(cart().map((l,j)=>i===j?{...l,qty:n}:l))
  line.qty=n
 }
-function addItem(key,pack=cartonMode[view]){
+function purchaseChoice(p){
+ const choice=(pack,title)=>{
+   const unavailable=pack&&!p.packSize
+   const current=cart().find(l=>l.key===p.key&&!!l.packSize===pack)
+   const price=unavailable?null:current?.price??unitPrice(p,pack,false)
+   return `<label class="buyOption">
+    <input type="radio" name="purchaseUnit" value="${pack?'carton':'single'}" required ${unavailable?'disabled':''}>
+    ${icon(pack?'boxes':'package',24)}<strong>${title}</strong>
+    <span>${unavailable?'حجم الكرتونة غير محدد':cash(price)}</span>
+    ${!unavailable?`<small>${pack?'الكرتونة = '+packLabel(p):unitName(p.unit)==='قطعة'?'للقطعة الواحدة':'القطعة = '+esc(quantityText(1,p.unit))}</small>`:''}
+   </label>`
+ }
+ dialog('وحدة الشراء',`<div class="stack">
+   <input type="hidden" name="id" value="${esc(p.key)}">
+   <input type="hidden" name="rev" value="${esc(p.id)}">
+   <h3 class="buyName">${esc(p.name)}</h3>
+   <div class="fields buyOptions" role="radiogroup" aria-label="وحدة الشراء">
+    ${choice(false,'عدد القطع')}${choice(true,'عدد الكراتين')}
+   </div>
+   ${p.packSize?'':has('product')?btn('setupPack','تحديد عدد القطع في الكرتونة','boxes','link',p.key):'<small class="hint">اطلب من المسؤول تحديد حجم الكرتونة لتفعيل الشراء بها.</small>'}
+   <label><span class="buyCount">العدد</span><input type="number" name="count" inputmode="numeric" min="1" max="100000000" step="1" required value="1"></label>
+   <div class="buyEstimate" aria-live="polite"></div>
+ </div>`,'purchaseChoice','إضافة للفاتورة')
+ previewPurchase(modal.querySelector('form'))
+}
+function previewPurchase(form){
+ const p=m.goods.get(form.elements.id.value)
+ const unit=form.elements.purchaseUnit.value,pack=unit==='carton',field=form.elements.count
+ const ready=!!p&&p.id===form.elements.rev.value&&(unit==='single'||pack&&!!p.packSize)&&field.validity.valid
+ form.querySelector('.primary').disabled=!ready
+ form.querySelector('.buyCount').textContent=!unit?'العدد':pack?'عدد الكراتين':'عدد القطع'
+ const estimate=form.querySelector('.buyEstimate')
+ if(!ready){
+   estimate.textContent=!unit?'اختر وحدة الشراء أولًا':p?.id!==form.elements.rev.value?'تغيّرت بيانات الصنف. أعد اختياره.':'أدخل عددًا صحيحًا أكبر من صفر'
+   return
+ }
+ const existing=cart().find(l=>l.key===p.key&&!!l.packSize===pack)
+ const price=existing?.price??unitPrice(p,pack,false)
+ const count=Number(field.value)
+ estimate.innerHTML=`<span>إجمالي الإضافة${pack?' · '+esc(quantityText(count*p.packSize,p.unit)):''}</span><b>${cash(price*count)}</b>`
+}
+function chooseItem(p,pack=cartonMode.sale,scanned=false){
+ if(view==='buy')return purchaseChoice(p)
+ addItem(p.key,pack)
+ if(scanned)toast('تمت إضافة '+p.name+' · '+(pack?'كرتونة':unitName(p.unit)))
+}
+function addItem(key,pack,count=1){
  const p=m.goods.get(key)
+ if(typeof pack!=='boolean'||pack&&!p.packSize||!Number.isSafeInteger(count)||count<1||count>1e8)throw Error('راجع وحدة الشراء والعدد')
  const i=cart().findIndex(l=>l.key===key&&!!l.packSize===pack)
- if(i!==-1)setQuantity(i,cart()[i].qty+1000)
+ if(i!==-1)setQuantity(i,cart()[i].qty+count*1000)
  else{
   if(isSale()&&p.stock<=0)throw Error('نفد المخزون')
-  const line=invoiceLine(p,pack,isSale(),isSale()&&!pack?Math.min(1000,p.stock):1000,isWholesale())
+  const line=invoiceLine(p,pack,isSale(),isSale()&&!pack?Math.min(1000,p.stock):count*1000,isWholesale())
   assertAvailable([...cart(),line])
   cart().push(line)
  }
@@ -426,10 +475,6 @@ function clearScan(){
  input.value=''
  $('#results').innerHTML=isPos()?productList():stockTable()
 }
-function scanToBasket(p,pack){
- addItem(p.key,pack)
- toast('تمت إضافة '+p.name+' · '+(pack?'كرتونة':unitName(p.unit)))
-}
 function receiveBarcode(raw,fromSearch=false){
  const code=raw.trim()
  if(!code||locked()||!scanView()||!has(view))return
@@ -453,7 +498,7 @@ function receiveBarcode(raw,fromSearch=false){
  }
  if(isPos()){
    const pack=matches.length&&p.packCode?p.packCode===code:cartonMode[view]
-   scanToBasket(p,pack)
+   chooseItem(p,pack,true)
    clearScan()
  }else{
    filter=''
@@ -484,7 +529,7 @@ function barcodeField(title,name,value){
 function editProduct(id,focusPack=false,scanned=''){
  const p=m.goods.get(id)||{code:scanned}
  const addAfter=scanned&&isPos()
- const note=!addAfter?'':`<p class="scanNote">${icon('info',16)} ${isSale()?'أدخل الرصيد المتاح لإضافة الصنف للفاتورة بعد الحفظ.':'سيُضاف الصنف للفاتورة بعد الحفظ. اترك رصيد أول المدة صفرًا لو دي أول بضاعة.'}${cartonMode[view]?' حدّد عدد القطع لإضافته بالكرتونة.':''}</p>`
+ const note=!addAfter?'':`<p class="scanNote">${icon('info',16)} ${isSale()?'أدخل الرصيد المتاح لإضافة الصنف للفاتورة بعد الحفظ.':'بعد الحفظ اختر عدد القطع أو الكراتين للشراء. اترك رصيد أول المدة صفرًا لو دي أول بضاعة.'}${cartonMode[view]?' حدّد عدد القطع لإضافته بالكرتونة.':''}</p>`
  const unitNote=id&&!hasUnitName(p.unit)?`<p class="scanNote">الوحدة القديمة «${esc(p.unit)}» رقم. تظهر مؤقتًا كقطعة. راجع اسم الوحدة قبل الحفظ، فالكمية لن تتغيّر.</p>`:''
  dialog(id?'تعديل الصنف':'إضافة صنف',`${note}${unitNote}<input type="hidden" name="id" value="${esc(id)}"><div class="fields">
  ${field('اسم الصنف','name',p.name,'text','required autofocus')+barcodeField('الباركود الأساسي','code',p.code)}
@@ -501,7 +546,7 @@ function editProduct(id,focusPack=false,scanned=''){
  ${field('تكلفة الكرتونة','packCost',p.packCost!=null?p.packCost/100:'','number','min="0" step=".01"')}
  ${field('سعر جملة الكرتونة','packWholesale',p.packWholesale!=null?p.packWholesale/100:'','number','min="0" step=".01" placeholder="اختياري"')}
  ${field('سعر قطاعي الكرتونة','packPrice',p.packPrice!=null?p.packPrice/100:'','number','min="0" step=".01"')}</div></fieldset>`,'product')
- if(addAfter)modal.querySelector('form').dataset.scanned=view
+ if(addAfter||focusPack&&view==='buy')modal.querySelector('form').dataset.scanned=view
  updatePackPreview()
  if(focusPack)modal.querySelector('[name=packSize]').focus()
 }
@@ -690,7 +735,7 @@ function help(){
  <h2>الدخول من جهاز جديد</h2><p>افتح رابط المحل على جهاز موثوق وأدخل اسم الموظف وكلمة المرور. يتطلب أول دخول اتصالًا بالخادم. بعد ذلك يستطيع آخر حساب دخل على الجهاز العمل دون إنترنت. أكمل المزامنة قبل تبديل الحساب.</p>
  <h2>تعليق الفاتورة والأسعار</h2><p>اختر قطاعي أو جملة قبل إضافة الأصناف. لكل وحدة سعر جملة مستقل في بيانات الصنف. عند تغيير نوع السعر يطلب البرنامج تأكيد إعادة التسعير. اضغط تعليق ثم المعلّقة لاستكمال الفاتورة بنفس الحساب على نفس الجهاز. تُحفظ المسودات محليًا ولا تحجز مخزونًا.</p>
  <h2>الصلاحية والتالف</h2><p>أدخل تاريخ انتهاء الرصيد الافتتاحي في بيانات الصنف، ثم تاريخ الدفعة في كل فاتورة شراء. سجّل دفعات الصنف بالوحدة نفسها وتواريخ مختلفة في فواتير منفصلة. يظهر التنبيه قبل ٣٠ يومًا وعند الانتهاء. لتسجيل خسارة من المخزون، اختر تالف / هالك بجوار الصنف وحدّد الدفعة والسبب.</p>
- <h2>الكراتين والقطع</h2><p>في المخزون، أدخل رصيد الصنف بالقطع وحدّد عدد القطع في الكرتونة. يمكن تسجيل سعر وباركود منفصلين للكرتونة. في البيع والشراء اختر بالقطعة أو بالكرتونة قبل إضافة كل صنف، أو بدّل الوحدة في السطر. لو للصنف باركود واحد، المسح يضيفه بالوحدة المختارة. لو عنده باركودان، كل باركود يضيف الوحدة الخاصة به. عند الإرجاع اختر قطعة أو كرتونة من السطر الأصلي.</p>
+ <h2>الكراتين والقطع</h2><p>في المخزون، أدخل رصيد الصنف بالقطع وحدّد عدد القطع في الكرتونة. في المشتريات، اختر الصنف أو امسح الباركود ثم حدّد عدد القطع أو عدد الكراتين لكل إضافة. راجع العدد والإجمالي قبل إضافته للفاتورة. في المبيعات، يضيف المسح الصنف بالوحدة المختارة، ولو عنده باركودان يضيف كل باركود الوحدة الخاصة به. عند الإرجاع اختر قطعة أو كرتونة من السطر الأصلي.</p>
  <h2>الأصناف والبيع</h2><p>أضف الأصناف ورصيد البداية في المخزون. اضغط «مسح باركود» لاستخدام الكاميرا، أو استخدم قارئ الباركود المضبوط على Enter. الصنف المسجّل يدخل الفاتورة تلقائيًا. الباركود الجديد يفتح إضافة صنف لو عندك الصلاحية. تقدر تمسح باركود القطعة والكرتونة من الزر بجوار كل حقل. عدّل الكمية أو سعر الوحدة داخل الفاتورة. للبيع بالآجل اختر عميلًا ثم سجّل المبلغ المدفوع عند التأكيد.</p>
  <h2>المشتريات والحسابات</h2><p>تُحسب تكلفة البيع والتالف من الدفعات حسب تاريخ الصلاحية، مع توزيع تكلفة الكرتونة على القطع. يُعرض آخر سعر شراء في بطاقة الصنف. اضغط على اسم العميل أو المورد لمراجعة الحركات. تُخصم المصروفات من الربح، وسداد الديون يغيّر الرصيد فقط.</p>
  <h2>حماية الحساب</h2><p>بعد تفعيل الأدمن الرئيسي، أنشئ رمز الاسترجاع من الإعدادات واحتفظ به في مكان آمن خارج المتصفح. زر نسيت كلمة مرور الأدمن يظهر بعد تفعيل الرمز.</p>
@@ -838,13 +883,14 @@ async function action(a,id){
  case 'resume':case 'discard':return openDraft(id,a==='discard')
  case 'category':category=id;render();return
  case 'mode':
+  if(!isSale())return
   cartonMode[view]=id==='carton';saveDesk()
   $('.posTools .unitTabs').outerHTML=unitSwitcher()
   $('#results').innerHTML=productList()
   if(innerWidth>850)$('#query').focus()
   return
  case 'setupPack':return editProduct(id,true)
- case 'add':return addItem(id)
+ case 'add':return chooseItem(p)
  case 'inc':setQuantity(+id,cart()[+id].qty+1000);saveDesk();$('#basket').innerHTML=basket();return
  case 'remove':case 'dec':{
   const l=cart()[+id]
@@ -899,6 +945,7 @@ document.addEventListener('click',ev=>{
  if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
 })
 document.addEventListener('input',e=>{
+ if(e.target.closest('[data-form="purchaseChoice"]'))previewPurchase(e.target.form)
  if(e.target.closest('[data-form="product"]'))updatePackPreview()
  if(e.target.hasAttribute('data-index'))previewRefund()
  if(e.target.name==='amount'&&$('#difference')&&e.target.closest('[data-form="closeTill"]')){
@@ -947,7 +994,8 @@ document.addEventListener('change',async e=>{
    else if(el.dataset.qty){
     try{setQuantity(i,Math.round(el.value*1000))}catch(err){toast(err.message)}
    }
-   if(l.packSize)el.closest('.line').querySelector('.equivalent').textContent='يعادل '+quantityText(qty(stockQty(l)),l.baseUnit)
+   const equivalent=el.closest('.line').querySelector('.equivalent')
+   if(equivalent)equivalent.textContent='يعادل '+quantityText(qty(stockQty(l)),l.baseUnit||l.unit)
    el.value=el.dataset.price?l.price/100:qty(l.qty)
    el.closest('.line').querySelector('b').innerHTML=cash(lineTotal(l.price,l.qty))
    $('.checkout b').innerHTML=cash(total(cart()));saveDesk()
@@ -1022,6 +1070,16 @@ document.addEventListener('submit',async e=>{
   }
   if(db.state.config?.staff&&['login','recover'].includes(type))throw Error('استخدم تسجيل دخول الموظفين')
   if(db.state.revoked||locked()&&!['login','recover'].includes(type))throw Error('سجّل الدخول أولًا')
+  if(type==='purchaseChoice'){
+   if(view!=='buy'||!has('buy'))throw Error('ليست لديك صلاحية الشراء')
+   const p=m.goods.get(d.id)
+   if(!p||p.id!==d.rev)throw Error('تغيّرت بيانات الصنف. أعد اختياره.')
+   if(!['single','carton'].includes(d.purchaseUnit))throw Error('اختر عدد القطع أو عدد الكراتين')
+   addItem(p.key,d.purchaseUnit==='carton',Number(d.count))
+   modal.close()
+   if(innerWidth>850)$('#query').focus()
+   return
+  }
   if(!admin()&&!['login','recover','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
   switch(type){
    case 'recover':{
@@ -1105,7 +1163,7 @@ document.addEventListener('submit',async e=>{
   if(type==='invoice'){setDraft(view,freshDraft());saveDesk();query='';category=''}
   render()
   if(type==='product'&&isPos()&&form.dataset.scanned===view){
-    try{scanToBasket(m.goods.get(event.key),cartonMode[view])}
+    try{chooseItem(m.goods.get(event.key),cartonMode[view],true)}
     catch(err){toast('تم حفظ الصنف، ولم يُضف للفاتورة. '+err.message)}
     if(innerWidth>850)$('#query').focus()
   }

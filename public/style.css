@@ -296,6 +296,18 @@ nav hr{margin:6px 4px}
 .unitTabs button{font-size:13px;font-weight:750;color:#536785;justify-content:center;gap:6px;min-height:35px;border-radius:7px;white-space:nowrap;flex:1;padding:0 12px}
 .unitTabs [aria-pressed=true]{background:white;color:var(--primary);box-shadow:0 1px 4px #152c5520}
 .pick.byPack:not(:disabled){border-color:#cadaff}
+.buyName{margin:0;overflow-wrap:anywhere;font-size:17px}
+.buyOptions{gap:12px}
+.buyOption{position:relative;cursor:pointer;justify-items:center;align-content:center;gap:5px;padding:16px 6px;border:1px solid #dce3ef;border-radius:12px;text-align:center;background:#fff;min-width:0}
+.buyOption strong{font-size:15px}
+.buyOption span{font-size:14px;overflow-wrap:anywhere;max-width:100%}
+.buyOption small{font-size:12px;color:var(--muted)}
+.buyOption svg,.buyOption:has(:checked){color:var(--primary)}
+.buyOption:has(:checked){border-color:var(--primary);background:#f2f6ff;box-shadow:inset 0 0 0 1px var(--primary)}
+.buyOption:has(:disabled){background:#f6f8fb;color:var(--muted);cursor:not-allowed}
+.buyOption input{position:absolute;top:12px;right:12px;margin:0;width:17px;height:17px;accent-color:var(--primary)}
+.buyEstimate{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:#f2f6ff;border-radius:10px;padding:12px;color:#2452a1;font-size:13px}
+.buyEstimate b{font-size:17px}
 .line .lineUnit{height:32px;font-size:12px;background:#f2f6ff;border-color:#d8e6ff;color:#205cc9;padding:0 7px;max-width:46%;margin-inline-start:auto}
 .line>div:first-child{margin-bottom:6px}
 .line .pill{margin-inline-start:auto}
