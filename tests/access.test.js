@@ -73,5 +73,5 @@ test('write permissions apply to the correct ledger, refund kind and shift',()=>
   authorize(m,e)
  }
  m.staff.set('worker',{...limited,permissions:rights})
- for(const type of ['shop','staff'])assert.throws(()=>authorize(m,{type,actor:'worker'}))
+ for(const type of ['shop','staff','productStatus'])assert.throws(()=>authorize(m,{type,actor:'worker'}))
 })

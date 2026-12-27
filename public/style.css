@@ -65,6 +65,9 @@ main{max-width:1560px;margin:auto;padding:26px 3% 40px}
 .link{font-weight:750;font-size:13px;color:var(--primary);white-space:nowrap}
 .link:hover{text-decoration:underline}
 .danger,.error{color:#d33452}
+.stockActions{display:inline-flex;gap:8px;align-items:center}
+.stockActions .danger{min-height:34px;gap:4px}
+[data-form=productStatus]:has([name=archived][value=true]) .primary{background:#bd2441}
 .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap)}
 .card{background:white;border:1px solid var(--border);border-radius:16px;box-shadow:0 2px 4px #17397203;min-width:0;overflow:hidden}
 .card+.card:not(.metric):not(.below *):not(.settings *){margin-top:20px}

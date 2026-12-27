@@ -150,6 +150,7 @@ export async function add(event,session){
       if(m.invoices.has(event.id))throw Error('تم حفظ الفاتورة بالفعل')
       for(const l of event.lines){
         const p=m.goods.get(l.key)
+        if(p?.archived)throw Error('الصنف «'+p.name+'» محذوف. احذفه من الفاتورة أو استرجعه من المخزون')
         if(!p||l.packSize&&l.packSize!==p.packSize||(l.baseUnit||l.unit)!==p.unit)throw Error('تغيّرت وحدة الصنف. احذف السطر وأضفه من جديد')
         if(!validQty(l.unit,l.qty))throw Error('أدخل عددًا صحيحًا لهذه الوحدة')
         if(event.type==='sale')l.priceRev??=p.id
@@ -177,6 +178,7 @@ export async function add(event,session){
     if(event.type==='payment'&&event.amount>m.people.get(event.party).balance)throw Error('المبلغ أكبر من الرصيد')
     if(event.type==='product'){
       const codes=[event.code,event.packCode].filter(Boolean)
+      if(codes.some(c=>m.goods.get(m.codes.get(c))?.archived))throw Error('الباركود يخص صنفًا محذوفًا. استرجع الصنف من المخزون')
       if(new Set(codes).size!==codes.length||m.products.some(p=>p.key!==event.key&&codes.some(c=>p.code===c||p.packCode===c)))throw Error('الباركود مستخدم بالفعل')
     }
     if(event.type==='count'&&m.goods.get(event.key).stock!==event.before)throw Error('تغير الرصيد. افتح الجرد من جديد')

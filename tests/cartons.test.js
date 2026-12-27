@@ -4,6 +4,39 @@ import {cartonEntry} from '../public/model.js'
 import {stamp,valid,project,stats,invoiceLine,unitPrice,stockQty,total,refundQuote,fitsStock} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'عصير',category:'مشروبات',code:'1',unit:'قطعة',open:27000,min:0,price:1000,cost:700,packSize:12,packCode:'2',packPrice:11000})
 const invoice=(type,lines)=>stamp(type,{lines,paid:total(lines),party:''})
+test('archiving a sold-out product preserves history and reserves both barcodes until restoration',()=>{
+ const p=stamp('product',{...product,open:12000})
+ const sale=invoice('sale',[invoiceLine(p,true,true)])
+ const remove=stamp('productStatus',{key:p.key,rev:p.id,archived:true})
+ assert.ok(valid(remove))
+ assert.ok(!valid({...remove,archived:'false'}))
+ assert.throws(()=>project([p,remove]),/صفر/)
+ const history=[p,sale,remove]
+ const m=project(history)
+ assert.equal(m.archived.length,1)
+ assert.equal(m.products.length,0)
+ assert.equal(m.low.length,0)
+ assert.equal(p.archived,undefined)
+ assert.deepEqual(m.invoices.get(sale.id),project([p,sale]).invoices.get(sale.id))
+ assert.deepEqual(m.audit.at(-1).changes,[['productStatus','نشط','محذوف']])
+ const items=[{index:0,before:0,qty:12000}]
+ assert.throws(()=>refundQuote(m,sale.id,items),/محذوف/)
+ for(const code of [p.code,p.packCode])
+  assert.throws(()=>project([...history,stamp('product',{...p,key:'another',code,packCode:'other'})]),/الباركود/)
+ for(const next of [stamp('product',p),stamp('count',{key:p.key,before:0,after:1000}),
+   invoice('buy',[invoiceLine(p,false,false)]),invoice('sale',[invoiceLine(p,false,true)])])
+  assert.throws(()=>project([...history,next]),/محذوف/)
+ const restore=stamp('productStatus',{key:p.key,rev:remove.id,archived:false})
+ const active=project([...history,restore])
+ assert.equal(active.archived.length,0)
+ assert.equal(active.products[0].packCode,p.packCode)
+ assert.deepEqual(active.audit.at(-1).changes,[['productStatus','محذوف','نشط']])
+ assert.throws(()=>project([...history,restore,remove]),/حالة الصنف/)
+ const result=project([...history,restore,refund(active,sale,items)])
+ assert.equal(result.products[0].stock,12000)
+ assert.equal(result.invoices.get(sale.id).returned[0],12000)
+ assert.equal(project([stamp('product',{...p,archived:true})]).products.length,1)
+})
 test('whole carton opening preserves exact cost through sale, refund, edit and replay',()=>{
  const values={packSize:12,packCost:10000,packPrice:11999,packWholesale:9600,open:3000,min:1000}
  const p={...product,...values,...cartonEntry(values)}

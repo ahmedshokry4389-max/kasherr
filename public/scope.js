@@ -1,5 +1,5 @@
 import {can,isAdmin} from './access.js'
-import {project,appendEvent} from './model.js'
+import {project,appendEvent,reindex} from './model.js'
 
 // Apply the same invoice rules to the server response and the receipt viewer.
 export function canReadRow(m,user,r){
@@ -24,8 +24,14 @@ export function employeeView(m,user,device,seq){
   const accounts=has('accounts'),cost=accounts||has('product')||has('buy')
   const inventory=['sale','buy','stock','saleReturn','buyReturn'].some(has)
   const withoutCost=lots=>lots?.map(l=>({...l,value:0}))
-  const products=inventory?[...m.goods.values()].map(p=>cost?p:
-    {...p,cost:0,packCost:undefined,lots:withoutCost(p.lots)}):[]
+  const products=[],archived=[]
+  if(inventory)for(const p of m.goods.values()){
+    // Preserve the keys required by old returns, but never list deleted items
+    // in the employee catalog (including on clients awaiting an update).
+    if(p.archived&&!has('saleReturn')&&!has('buyReturn')&&!has('product'))continue
+    const list=p.archived?archived:products
+    list.push(cost?p:{...p,cost:0,packCost:undefined,lots:withoutCost(p.lots)})
+  }
   const parties=[]
   for(const p of m.people.values()){
     const customer=p.kind==='customer',kind=customer?'sale':'buy'
@@ -56,26 +62,24 @@ export function employeeView(m,user,device,seq){
     if(has('allShifts')||has('shifts')&&s.actor===user.key)shifts.push({...s,rows:s.rows.map(r=>r.id)})
     else if(s.device===device&&!s.close)shifts.push({id:s.id,device,actor:s.actor,operator:s.operator,rows:[]})
   }
-  return {seq,user,products,parties,shifts,journal,shop:{name:m.shop.name,owner:m.shop.owner}}
+  return {seq,user,products,archived,parties,shifts,journal,shop:{name:m.shop.name,owner:m.shop.owner}}
 }
 
 // Reconstruct shared references (invoice/shift rows and live balances) so that
 // offline changes use exactly the same ledger operations as a full terminal.
 export function fromEmployeeView(view,pending){
-  const {user,shop,products,parties,shifts,journal}=structuredClone(view)
+  const {user,shop,products,archived=[],parties,shifts,journal}=structuredClone(view)
   if(!user?.active||isAdmin(user))throw Error('تعذّر تحميل صلاحيات الموظف')
   const m=project([])
   m.shop=shop
   m.staff.set(user.key,user)
-  m.products=products
-  m.parties=parties
-  for(const p of products){
+  for(const p of products.concat(archived)){
     m.goods.set(p.key,p)
     m.versions.set(p.id,p)
     for(const code of [p.code,p.packCode])if(code)m.codes.set(code,p.key)
   }
-  m.low=products.filter(p=>p.stock<=p.min).sort((a,b)=>a.stock-b.stock)
   for(const p of parties)m.people.set(p.key,p)
+  reindex(m)
   m.journal=journal.sort((a,b)=>b.time-a.time)
   const rows=new Map()
   for(const r of journal){

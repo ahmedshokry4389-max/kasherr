@@ -90,6 +90,7 @@ export function valid(e){
     case 'close':return str(e.device)&&str(e.shift)&&num(e.amount)&&typeof e.note==='string'&&e.note.length<=150
     case 'refund':return str(e.original)&&str(e.reason)&&array(e.items)&&e.items.every(l=>l&&num(l.index)&&num(l.qty)&&l.qty>0&&num(l.before))&&num(e.amount)&&num(e.paid)&&e.paid<=e.amount
     case 'shop':return str(e.name)&&str(e.owner)
+    case 'productStatus':return str(e.key)&&str(e.rev)&&typeof e.archived==='boolean'
     case 'product':return str(e.key)&&str(e.name)&&str(e.unit)&&str(e.category)&&
       (e.v!==2||/\p{L}/u.test(e.unit)&&validQty(e.unit,e.open)&&validQty(e.unit,e.min))&&
       typeof e.code==='string'&&e.code.length<=100&&[e.price,e.cost,e.min,e.open].every(num)&&validPackaging(e)
@@ -167,6 +168,7 @@ export function refundQuote(m,original,items){
   const lines=items.map(({index,qty,before,pieces})=>{
     const l=source.lines[index]
     ensure(l&&!seen.has(index)&&num(qty)&&qty>0,'راجع كميات المرتجع')
+    ensure(!m.goods.get(l.key)?.archived,'الصنف «'+l.name+'» محذوف. استرجعه من المخزون قبل تسجيل المرتجع')
     seen.add(index)
     ensure(before===source.returned[index]&&before+qty<=stockQty(l),'الكمية تتجاوز المتاح أو سبق إرجاعها')
     const factor=l.packSize??1
@@ -252,7 +254,14 @@ function diff(old,next,keys){
 }
 function product(m,e){
   const prev=m.goods.get(e.key)
+  ensure(!prev?.archived,'الصنف محذوف. استرجعه قبل التعديل')
+  for(const code of [e.code,e.packCode]){
+    if(code)ensure(!m.goods.get(m.codes.get(code))?.archived,'الباركود يخص صنفًا محذوفًا. استرجع الصنف من المخزون')
+  }
   const p={...e,stock:prev?.stock??0,lots:prev?.lots||[]}
+  // The archive flag is projection state, never an editable product property.
+  delete p.archived
+  delete p.statusRev
   if(prev?.stock&&prev.unit!==e.unit&&e.v===2&&/\p{L}/u.test(prev.unit))throw Error('لا يمكن تغيير وحدة صنف له رصيد. أنشئ صنفًا جديدًا بالوحدة المطلوبة')
   for(const k of ['code','packCode']){
     if(prev?.[k])m.codes.delete(prev[k])
@@ -320,6 +329,14 @@ function apply(m,e,verify){
       audit(m,e,e.name,diff(m.shop,e,['name','owner']))
       m.shop=e;return
     case 'product':return product(m,e)
+    case 'productStatus':{
+      const p=goods.get(e.key)
+      ensure(p&&(p.statusRev||p.id)===e.rev&&!!p.archived!==e.archived,'تغيّرت حالة الصنف. راجع المخزون')
+      ensure(!e.archived||p.stock===0,'لا يمكن حذف الصنف قبل تسوية رصيده إلى صفر')
+      p.archived=e.archived
+      p.statusRev=e.id
+      return audit(m,e,p.name,[['productStatus',e.archived?'نشط':'محذوف',e.archived?'محذوف':'نشط']])
+    }
     case 'party':
       ensure(!people.has(e.key)||people.get(e.key).kind===e.kind,'نوع الحساب لا يمكن تغييره')
       audit(m,e,e.name,diff(people.get(e.key),e,['name','phone']))
@@ -349,6 +366,7 @@ function apply(m,e,verify){
     const person=people.get(e.party)
     ensure(!e.party||person?.kind===(sale?'customer':'supplier'),'الحساب غير مناسب للفاتورة')
     ensure(e.lines.every(l=>goods.has(l.key)),'الصنف غير موجود')
+    ensure(e.lines.every(l=>!goods.get(l.key).archived),'الفاتورة بها صنف محذوف. راجعها مع الأدمن')
     Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum:total(e.lines),cash:sale?e.paid:-e.paid,returned:e.lines.map(()=>0),credited:0})
     const purchases=new Map()
     for(const l of row.lines){
@@ -415,6 +433,7 @@ function apply(m,e,verify){
   }
   if(e.type==='count'){
     ensure(goods.has(e.key),'الصنف غير موجود')
+    ensure(!goods.get(e.key).archived,'استرجع الصنف المحذوف قبل الجرد')
     const p=goods.get(e.key)
     if(e.v===2)ensure(validQty(p.unit,e.after),'الجرد يتطلب عددًا صحيحًا لهذه الوحدة')
     if(p.stock!==e.before){
@@ -429,7 +448,7 @@ function apply(m,e,verify){
   }
   if(e.type==='waste'){
     const p=goods.get(e.key)
-    ensure(p&&validQty(p.unit,e.qty),'راجع كمية التالف ووحدة المخزون')
+    ensure(p&&!p.archived&&validQty(p.unit,e.qty),'راجع كمية التالف ووحدة المخزون')
     const match=l=>l.expiry===(e.expiry||'')
     if(p.lots.filter(match).reduce((s,l)=>s+l.qty,0)<e.qty){
       issue(m,e,'لم يُخصم '+e.kind+' من '+p.name+' لتغيّر رصيد الدفعة. راجع الجرد')
@@ -471,8 +490,13 @@ export function project(events,{verify,allowConflicts=false}={}){
   m.journal.sort((a,b)=>b.time-a.time)
   return reindex(m)
 }
-function reindex(m){
-  m.products=[...m.goods.values()]
+export function reindex(m){
+  m.products=[]
+  m.archived=[]
+  for(const p of m.goods.values()){
+    if(p.archived)m.archived.push(p)
+    else m.products.push(p)
+  }
   m.parties=[...m.people.values()]
   m.low=m.products.filter(p=>p.stock<=p.min).sort((a,b)=>a.stock-b.stock)
   return m
@@ -491,7 +515,7 @@ export function appendEvent(m,e,verify){
     }
     m.journal.splice(lo,0,row)
   }
-  if(['sale','buy','count','waste','refund','party','product'].includes(e.type))reindex(m)
+  if(['sale','buy','count','waste','refund','party','product','productStatus'].includes(e.type))reindex(m)
   return m
 }
 export function stats(rows){
