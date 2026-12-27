@@ -1,5 +1,6 @@
-import {sign,verifySignature} from './auth.js'
-import {valid,project,uid,stamp,total,appendEvent,day,validQty,cashTypes,refundQuote,fitsStock} from './model.js'
+import {sign,verifySignature,unlock} from './auth.js'
+import {fromEmployeeView} from './scope.js'
+import {valid,project,uid,appendEvent,day,validQty,cashTypes,refundQuote,fitsStock} from './model.js'
 const database=await new Promise((resolve,reject)=>{
   const req=indexedDB.open('baqala-v1',1)
   req.onupgradeneeded=()=>req.result.createObjectStore('data')
@@ -13,33 +14,12 @@ function read(key){
     r.onerror=()=>reject(r.error)
   })
 }
-function demo(){
-  const s=[stamp('shop',{name:'بقالة الخير',owner:'أحمد'})]
-  const products=[
-    ['زيت عباد الشمس ١ لتر','زيوت',72,62,4],['سكر أبيض ١ كجم','بقالة',35,29,3],['لبن كامل الدسم','ألبان',46,38,7],
-    ['أرز مصري ١ كجم','بقالة',38,30,120],['مكرونة ٤٠٠ جم','بقالة',19,15,94],['شاي ناعم ٢٥٠ جم','مشروبات',68,55,85],
-    ['دقيق فاخر ١ كجم','بقالة',28,21,115],['جبنة بيضاء','ألبان',98,76,48],['مياه معدنية','مشروبات',10,7,200],
-    ['عصير مانجو','مشروبات',24,19,145],['قهوة ١٠٠ جم','مشروبات',85,70,39],['زبادي','ألبان',12,9,65],
-    ['تفاح أحمر','فاكهة',65,52,93],['موز بلدي','فاكهة',30,23,98],['عسل نحل','بقالة',145,110,70],['ملح طعام','بقالة',9,6,153]]
-  const goods=products.map(([name,category,price,cost,open],i)=>stamp('product',{name,key:uid(),code:String(1001+i),unit:[7,12,13].includes(i)?'كجم':'قطعة',category,price:price*100,cost:cost*100,open:open*1000,min:10000,...([3,4,8,9,11].includes(i)?{packSize:12,packCode:String(2001+i)}:{})}))
-  const people=['محمد علي','منى حسن','محمود عادل','شركة النور','الأمان للتوزيع'].map((name,i)=>stamp('party',{name,key:uid(),phone:'',kind:i<3?'customer':'supplier'}))
-  s.push(...goods,...people)
-  for(let d=13;d>=0;d--){
-    const time=Date.now()-d*86400000
-    for(let j=0;j<10;j++){
-      const buy=j===2||j===7,p=goods[3+(j*3+d*7)%13]
-      const qty=1000*(buy?10+(d*7+j)%12:1+(j*2+d*3)%8)
-      const lines=[{key:p.key,name:p.name,unit:p.unit,price:buy?p.cost:p.price,cost:p.cost,qty}]
-      const party=buy?people[3+j%2].key:j%3===0?people[j%3+d%3].key:''
-      s.push({...stamp(buy?'buy':'sale',{lines,party,paid:party&&j%4===3?0:total(lines)}),time:time-(10-j)*60000})
-    }
-  }
-  return s
-}
-export let mode=localStorage.mode==='live'?'live':'demo'
+// Keep the established keys for the store, its drafts and backups.
+// Earlier sample records are deliberately left untouched in a separate namespace.
+export const mode='live'
 const blank=()=>({events:[],cursor:0,storeId:'',config:null,device:uid(),held:[]})
 let cache
-export const snapshot=()=>cache??=project(state.events,{allowConflicts:true})
+export const snapshot=()=>cache??=modelFor(state)
 const channel=new BroadcastChannel('baqala')
 export let state
 export let status='local'
@@ -65,13 +45,16 @@ async function latest(){
   if(!meta||meta.events)return meta
   if(state?.version===meta.version)return state
   const store=database.transaction('data').objectStore('data')
+  const scoped=meta.scoped?requestValue(store.get('employee-view-'+mode)):null
   const rows=await requestValue(store.getAll(IDBKeyRange.bound(at(0),at(meta.length))))
   const events=rows.flat()
   if(events.length!==meta.length)throw Error('تعذر تحميل سجل الحركات بالكامل')
-  return {...meta,events}
+  const scope=await scoped
+  if(meta.scoped&&!scope)throw Error('تعذّر تحميل بيانات الموظف')
+  return {...meta,scope,events}
 }
 async function commit(next,start=0){
-  const {events,...info}=next
+  const {events,scope,...info}=next
   const version=uid()
   await new Promise((resolve,reject)=>{
     const tx=database.transaction('data','readwrite',{durability:'strict'})
@@ -83,7 +66,11 @@ async function commit(next,start=0){
       data.delete(IDBKeyRange.bound(at(from),prefix+'~'))
       for(let i=from;i<events.length;i+=block)data.put(events.slice(i,i+block),at(i))
     }
-    data.put({...info,version,length:events.length},mode)
+    if(scope!==state?.scope){
+      if(scope)data.put(scope,'employee-view-'+mode)
+      else data.delete('employee-view-'+mode)
+    }
+    data.put({...info,version,scoped:!!scope,length:events.length},mode)
   })
   state={...next,version}
 }
@@ -100,7 +87,7 @@ export async function copyDates(){
 }
 let copied=''
 export async function daily(){
-  if(mode!=='live'||!state?.events.length||copied===day(Date.now()))return
+  if(state?.scope||!state?.events.length||copied===day(Date.now()))return
   try{
     await navigator.locks.request('baqala-daily',async()=>{
       const date=day(Date.now()),dates=await copyDates()
@@ -122,20 +109,13 @@ export async function daily(){
 export async function init(){
   await navigator.locks.request('baqala',async()=>{
     state=await latest()
-    if(!state){
-      state=blank()
-      if(mode==='demo')state.events=demo()
-    }
+    if(!state)state=blank()
     state.device||=uid()
     state.held||=[]
     if(!state.version)await commit(state)
     if(state.revoked)status='revoked'
   })
   await daily()
-}
-export function changeMode(next){
-  localStorage.mode=next
-  location.reload()
 }
 async function mutate(fn){
   await navigator.locks.request('baqala',async()=>{
@@ -155,6 +135,7 @@ export async function update(fn){
 export async function add(event,session){
   await mutate(async s=>{
     if(s.revoked)throw Error('تم فصل الجهاز')
+    if(s.reauth||s.config?.staff&&session?.actor!==s.config.staff)throw Error('أعد تسجيل الدخول')
     const m=snapshot()
     event={...event,device:s.device}
     if(cashTypes.includes(event.type)){
@@ -209,7 +190,7 @@ export async function add(event,session){
   daily()
 }
 export async function restore(data){
-  if(data?.format!=='baqala-1'||data.mode!==mode||!Array.isArray(data.events)||!data.events.every(valid)||new Set(data.events.map(e=>e.id)).size!==data.events.length)throw Error('نسخة غير متوافقة مع وضع التشغيل')
+  if(data?.format!=='baqala-1'||data.mode!==mode||!Array.isArray(data.events)||!data.events.every(valid)||new Set(data.events.map(e=>e.id)).size!==data.events.length)throw Error('الملف غير صالح أو ليس نسخة احتياطية للمتجر')
   const signatures=[]
   project(data.events,{verify:(e,pub)=>signatures.push([e,pub])})
   for(const [e,pub] of signatures)await verifySignature(e,pub)
@@ -222,9 +203,10 @@ export async function restore(data){
   await daily()
 }
 async function request(config,since,events,storeId,enroll){
-  const res=await fetch(config.url+'/sync',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({since,events,storeId,enroll}),signal:AbortSignal.timeout(12000)})
+  const res=await fetch(config.url+'/sync',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({since,events,storeId,enroll,staff:config.staff}),signal:AbortSignal.timeout(12000)})
   const data=await res.json()
   if(res.status===403&&data.revoked)throw Object.assign(Error(data.error),{revoked:true})
+  if(res.status===403&&data.reauth)throw Object.assign(Error(data.error),{reauth:true})
   if(res.status===409&&data.rejected&&events.some(e=>e.id===data.rejected))return data
   if(!res.ok||!data.store||!Array.isArray(data.rows)||!data.rows.every(r=>valid(r.event)))throw Error(data.error||'رد غير صالح من الخادم')
   return data
@@ -237,18 +219,126 @@ async function provision(url,key,name){
   devices=data.devices
   return {data,config:{url,key:token,registered:true,name:info.name}}
 }
-export async function link(url,key,name){
+function serverOrigin(url){
   const u=new URL(url)
-  if((u.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(u.hostname))||!['http:','https:'].includes(u.protocol)||u.pathname!=='/'||u.username||u.password)throw Error('استخدم عنوان HTTPS لجذر الخادم')
-  const {config,data}=await provision(u.origin,key,name)
-  if(!state.storeId&&state.events.length&&data.rows.length&&!confirm('الخادم يحتوي على بيانات. هل تريد دمج حركات الجهاز مع هذا المتجر؟'))return false
-  await mutate(s=>commit({...s,config,storeId:data.store,revoked:false},s.events.length))
-  return true
+  if((u.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(u.hostname))||!['http:','https:'].includes(u.protocol)||u.pathname!=='/'||u.username||u.password||u.search||u.hash)throw Error('استخدم عنوان HTTPS لجذر الخادم')
+  return u.origin
+}
+async function allPages(config,first){
+  const events=[]
+  let page=first
+  while(true){
+    if(page.store!==first.store||page.upto!==undefined||!page.rows.every((r,i)=>r.seq===events.length+i+1)||page.more&&!page.rows.length)throw Error('ترتيب الحركات غير صالح')
+    for(const row of page.rows)events.push(row.event)
+    if(!page.more)return events
+    page=await request(config,events.length,[],first.store)
+  }
+}
+const modelFor=s=>s.scope?fromEmployeeView(s.scope,s.events):project(s.events,{allowConflicts:true})
+function checkScope(data,actor){
+  if(!Number.isSafeInteger(data.upto)||data.scope?.seq!==data.upto||data.scope.user.key!==actor||data.rows.length)throw Error('تعذر تحميل بيانات حسابك')
+}
+async function sessionFor(model,actor,name,password){
+  const user=model.staff.get(actor)
+  if(!user?.active||user.name.trim().toLowerCase()!==name.toLowerCase())throw Error('راجع اسم الموظف وكلمة المرور')
+  return {...await unlock(user,password),revision:user.id}
+}
+async function lockDevice(err){
+  if(err.revoked&&!state.revoked)await mutate(s=>commit({...s,revoked:true},s.events.length))
+  if(err.reauth&&!state.reauth)await mutate(s=>commit({...s,revoked:false,reauth:true},s.events.length))
+}
+export async function loginStaff(url,username,password){
+  const name=username.trim()
+  if(!name||!password)throw Error('أدخل اسم الموظف وكلمة المرور')
+  let session
+  // Keep account changes and in-flight sync requests in the same order across tabs.
+  await navigator.locks.request('baqala-network',async()=>{
+    try{
+      await mutate(async s=>{
+        const actor=s.config?.staff
+        if(s.revoked||!actor&&(s.config||s.events.length||s.held.length))throw Error('الجهاز غير متاح للدخول بهذا الحساب')
+        const origin=serverOrigin(s.config?.url||url)
+        const key=s.config?.key||s.loginKey||uid()+uid()
+        // Save only the random device token. A retry after an interrupted first
+        // download must present the same token, never create a duplicate device.
+        if(!s.config&&!s.loginKey){await commit({...s,loginKey:key});s=state}
+        let res
+        try{
+          res=await fetch(origin+'/staff-login',{method:'POST',redirect:'error',cache:'no-store',
+            headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
+            body:JSON.stringify({name,password,device:s.device,storeId:s.storeId,pendingActor:pending()?actor:undefined}),
+            signal:AbortSignal.timeout(15000)})
+        }catch{
+          if(!actor||s.reauth)throw Error('اتصل بخادم المحل لتسجيل الدخول أول مرة أو لتحديث الحساب')
+          session=await sessionFor(snapshot(),actor,name,password)
+          status='offline'
+          return
+        }
+        const data=await res.json().catch(()=>({}))
+        if(!res.ok||!data.store||!data.actor)throw Object.assign(Error(data.error||'تعذّر تسجيل الدخول'),{revoked:res.status===403&&data.revoked})
+        if(s.storeId&&data.store!==s.storeId)throw Error('الخادم مرتبط بمتجر مختلف')
+        const config={url:origin,key,registered:true,name:data.name,staff:data.actor}
+        const next={...s,config,storeId:data.store,reauth:false,cursor:0,events:s.events.slice(s.cursor)}
+        delete next.loginKey
+        delete next.scope
+        const first=await request(config,0,[],data.store)
+        if(first.store!==data.store)throw Error('خادم مختلف')
+        if(first.upto!==undefined){
+          checkScope(first,data.actor)
+          // The server may have already committed a sale whose acknowledgement
+          // was lost. Keep the matching base until sync retries the pending ids.
+          next.scope=next.events.length&&s.scope?.user.id===first.scope.user.id?s.scope:first.scope
+        }else{
+          const events=await allPages(config,first)
+          const ids=new Set(events.map(e=>e.id))
+          next.cursor=events.length
+          next.events=events.concat(next.events.filter(e=>!ids.has(e.id)))
+        }
+        const model=modelFor(next)
+        session=await sessionFor(model,data.actor,name,password)
+        await commit(next)
+        cache=model
+        devices=first.devices||[]
+        reviews=first.reviews||[]
+        status='online';error=''
+      })
+    }catch(err){await lockDevice(err);throw err}
+  })
+  return session
+}
+export async function link(url,key,name){
+  const origin=serverOrigin(url)
+  let linked=false
+  // A fresh device must not display an empty store before its staff records arrive.
+  // Commit all initial pages and the device token together, even across open tabs.
+  await mutate(async s=>{
+    if(s.config||s.revoked)throw Error('تغيّرت حالة هذا الجهاز. أعد فتح البرنامج.')
+    const {config,data}=await provision(origin,key,name)
+    if(!s.storeId&&s.events.length&&data.rows.length&&!confirm('الخادم يحتوي على بيانات. هل تريد دمج حركات الجهاز مع هذا المتجر؟'))return
+    const next={...s,config,storeId:data.store}
+    delete next.loginKey
+    if(!s.events.length){
+      next.events=await allPages(config,data)
+      next.cursor=next.events.length
+    }
+    await commit(next,s.events.length)
+    cache=null
+    linked=true
+  })
+  return linked
 }
 let busy=false
 export async function sync(refresh){
-  if(mode!=='live'||!state.config||busy)return
+  if(!state.config||busy||state.reauth)return
   busy=true
+  try{
+    await navigator.locks.request('baqala-network',async()=>{
+      await navigator.locks.request('baqala',reload)
+      if(state.config&&!state.reauth)await exchange(refresh)
+    })
+  }finally{busy=false}
+}
+async function exchange(refresh){
   status='syncing';error=''
   refresh(false)
   try{
@@ -260,7 +350,7 @@ export async function sync(refresh){
       })
     }
     do{
-      const {config,cursor,events,storeId}=state
+      const {config,cursor,events,storeId,scope}=state
       if(!config)break
       const batch=[]
       let size=0
@@ -269,7 +359,7 @@ export async function sync(refresh){
         if(batch.length&&size>7000000)break
         batch.push(event)
       }
-      const result=await request(config,cursor,batch,storeId)
+      const result=await request(config,scope?.seq??cursor,batch,storeId)
       if(result.rejected){
         // Only isolate the operation that the server explicitly rejected.
         // The server rolled back the entire batch, so replay its siblings.
@@ -283,6 +373,25 @@ export async function sync(refresh){
         continue
       }
       if(result.store!==storeId)throw Error('خادم مختلف')
+      if(scope){
+        if(result.upto===scope.seq&&!batch.length&&!result.scope){
+          if(state.revoked){await mutate(s=>commit({...s,revoked:false},s.events.length));refresh(true)}
+          break
+        }
+        checkScope(result,config.staff)
+        if(result.upto<scope.seq)throw Error('تسلسل مزامنة غير صالح')
+        await mutate(async s=>{
+          if(s.scope?.seq!==scope.seq||s.config?.staff!==config.staff||!batch.every((e,i)=>e.id===s.events[i]?.id))throw Error('أعد المزامنة')
+          const next={...s,scope:result.scope,events:s.events.slice(batch.length),revoked:false}
+          const model=modelFor(next)
+          await commit(next)
+          cache=model
+        })
+        refresh(true)
+        if(pending())continue
+        break
+      }
+      if(result.upto!==undefined)throw Object.assign(Error('أعد تسجيل الدخول'),{reauth:true})
       const changed=JSON.stringify(reviews)!==JSON.stringify(result.reviews||[])||!!state.revoked
       devices=result.devices||[]
       reviews=result.reviews||[]
@@ -318,10 +427,10 @@ export async function sync(refresh){
     }while(state.config)
     status='online';error=''
   }catch(err){
-    if(err.revoked&&!state.revoked)await mutate(s=>commit({...s,revoked:true},s.events.length))
+    await lockDevice(err)
     status=state.revoked?'revoked':'offline'
     error=err.message==='Failed to fetch'?'تعذّر الاتصال بالخادم. ستتم إعادة المحاولة تلقائيًا.':err.message}
-  finally{busy=false;refresh(status==='revoked');if(status==='online')daily()}
+  finally{refresh(status==='revoked'||!!state.reauth);if(status==='online')daily()}
 }
 export function listen(refresh){
   channel.onmessage=async e=>{if(e.data===mode){await navigator.locks.request('baqala',reload);refresh(true)}}

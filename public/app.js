@@ -1,4 +1,5 @@
 import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
+import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
 import {stamp,uid,day,refundQuote,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validQty,fractional} from './model.js'
 import * as db from './storage.js'
@@ -45,24 +46,12 @@ const modules=[
  ['sale','المبيعات','الكاشير','green'],['buy','المشتريات','فواتير الشراء','orange'],['stock','المخزون','إدارة الأصناف','blue'],['accounts','الحسابات','الأرباح والمصروفات','purple'],
  ['customers','العملاء','حسابات العملاء','sky'],['suppliers','الموردون','حسابات الموردين','gold'],['counts','الجرد','مطابقة المخزون','teal'],['reports','التقارير','اليومية والشهرية','red']]
 const types={waste:'تالف وهالك',refund:'مرتجع',sale:'بيع',buy:'شراء',count:'جرد',payment:'سداد',expense:'مصروف'}
-const demo=db.mode==='demo'
 let session=null
 const operator=()=>m.staff.get(session?.actor)
 const admin=()=>!m.staff.size||isAdmin(operator())
 const has=k=>admin()||can(operator(),k)
 const mayReturn=r=>!!r&&has(r.type==='sale'?'saleReturn':'buyReturn')
-function mayRead(r){
- if(!r||locked())return false
- if(has('reports')&&(has('accounts')||(r.kind||r.type)==='sale'))return true
- const kind=r.kind||r.type
- if(['sale','buy'].includes(kind)&&has(kind+'Return'))return true
- if(r.party&&has(m.people.get(r.party)?.kind==='customer'?'customers':'suppliers'))return true
- if(r.shift&&has('shifts')&&(has('allShifts')||m.shifts.get(r.shift)?.actor===session.actor))return true
- if(r.type==='waste')return has('waste')||has('accounts')
- if(r.type==='count')return has('counts')
- if(['expense','payment'].includes(r.type)&&has('accounts'))return true
- return r.actor===session?.actor&&(r.type==='payment'?has(m.people.get(r.party)?.kind==='customer'?'collect':'settle'):has(kind))
-}
+const mayRead=r=>!!r&&!locked()&&canReadRow(m,operator(),r)
 const currentShift=()=>m.active.get(db.state.device)
 const ownShift=()=>currentShift()?.actor===session?.actor&&currentShift()
 const allowed=k=>k==='help'||has(k)||k==='returns'&&(has('saleReturn')||has('buyReturn'))||k==='accounts'&&has('expense')
@@ -71,7 +60,13 @@ function startView(){
  if(has('sale'))return ownShift()?'sale':'shifts'
  return Object.keys(nav).find(allowed)||'help'
 }
-const locked=()=>db.state.revoked||m.staff.size&&(!operator()?.active||operator().auth.pub!==session?.pub||operator().id!==session?.revision)
+const localHost=['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+// Keep existing local work accessible on upgrade, including intentionally unlinked devices.
+const freshDevice=()=>!db.state.config&&!db.state.events.length&&!db.state.held.length
+const needsLink=()=>!localHost&&freshDevice()
+const locked=()=>db.state.revoked||db.state.reauth||needsLink()||
+  db.state.config?.staff&&session?.actor!==db.state.config.staff||
+  m.staff.size&&(!operator()?.active||operator().auth.pub!==session?.pub||operator().id!==session?.revision)
 const labelOf=r=>r.type==='waste'?r.kind:r.type==='refund'?(r.kind==='sale'?'مرتجع بيع':'مرتجع شراء'):types[r.type]
 let m,view='home',range=1,query='',category='',filter='',reportStart=daysAgo(29),reportEnd=daysAgo(0)
 const cartonMode={sale:false,buy:false}
@@ -184,11 +179,10 @@ function layout(){
   $('#bar').innerHTML=`<button data-a="menu" class="ib hamburger" aria-label="القائمة">${icon('menu')}</button>
   ${!admin()?'':`<button class="searchbar" data-a="search">${icon('search',19)}<span>بحث عن صنف أو فاتورة...</span><kbd dir="ltr">Ctrl K</kbd></button>`}
   <div class="spacer"></div>
-  ${has('shifts')&&currentShift()?btn('go','وردية مفتوحة','banknote','demo shiftFlag','shifts'):''}
-  ${demo&&admin()?btn('live','وضع تجريبي','monitor','demo'):''}
+  ${has('shifts')&&currentShift()?btn('go','وردية مفتوحة','banknote','shiftFlag','shifts'):''}
   ${!has('stock')?'':`<button class="bell ib" data-a="low" aria-label="تنبيهات المخزون">${icon('bell',22)}${m.low.length||expiring().length?'<i></i>':''}</button>
   `}
-  ${operator()?ib('logout','log-out','تسجيل الخروج'):''}
+  ${operator()?ib('logout','log-out','تسجيل الخروج'):freshDevice()?btn('staffSignIn','تسجيل الدخول','users','btn primary'):''}
   <button class="user" data-a="${operator()?'profile':'go'}" data-id="settings"><span class="avatar">${esc((operator()?.name||m.shop.owner)[0])}</span><div><strong>${esc(operator()?.name||m.shop.owner)}</strong><small>${operator()?jobName(operator()):'مدير المتجر'}</small></div>${icon('chevron-down',16)}</button>`
   syncStatus()
   document.title=m.shop.name+' | '+nav[view][0]
@@ -673,26 +667,27 @@ function administration(){
 }
 function settings(){
  const config=db.state.config
- return heading('إعدادات المتجر',demo?'أنت في نسخة التجربة. بياناتها مستقلة عن متجرك.':'بيانات المتجر والربط بين الأجهزة',demo?btn('live','بدء العمل الفعلي','store','btn primary'):btn('demo','فتح التجربة','','btn ghost'))+
+ return heading('إعدادات المتجر','بيانات المتجر والربط بين الأجهزة')+
  `<div class="settings">${panel('الموظفون والصلاحيات',icon('users'),`<div class="pad stack"><p>${m.staff.size?'إدارة الفريق وصلاحيات كل حساب.':'فعّل حساب الأدمن لحماية الدخول وإنشاء حسابات للموظفين.'}</p>${btn('go',m.staff.size?'إدارة الموظفين':'تفعيل حساب الأدمن','badge-check','btn ghost','team')}</div>`)}${panel('بيانات المتجر','',`<form data-form="shop" class="pad stack">
  ${field('اسم المتجر','name',m.shop.name,'text','required')+field('اسم المدير','owner',m.shop.owner,'text','required')}
  <button class="btn primary">حفظ البيانات</button></form>`)}
- ${panel('المزامنة بين الأجهزة',icon('cloud'),demo?'<p class="pad">المزامنة متاحة في وضع العمل الفعلي. لن تُرسل فواتير التجربة إلى الخادم.</p>':config?
+ ${panel('المزامنة بين الأجهزة',icon('cloud'),config?
  `<div class="pad stack"><bdi>${esc(config.url)}</bdi><span id="waiting">حركات في انتظار الإرسال — ${db.pending()}</span><div id="syncNote">${esc(db.error)}</div><small>${esc(config.name||'هذا الجهاز')} · ${esc(short(db.state.device))}</small>${btn('devices','الأجهزة المرتبطة','monitor','btn ghost')}
  ${btn('sync','مزامنة الآن','refresh-cw','btn primary')+btn('unlink','فصل الجهاز','','btn ghost')}</div>`:
- `<form class="stack pad" data-form="link"><p>استخدم نفس الرابط والمفتاح على أجهزة المتجر الموثوقة. تتم المزامنة تلقائيًا والبرنامج مفتوح.</p>
+ `<form class="stack pad" data-form="link"><p>مفتاح الربط لجهاز الإدارة فقط. الموظفون يفتحون رابط المحل ويسجّلون الدخول بالاسم وكلمة المرور.</p>
  ${field('اسم الجهاز','terminal','كاشير '+short(db.state.device),'text','required')}
  ${field('عنوان الخادم','url',location.origin,'url','required dir="ltr"')+field('مفتاح الربط','key','','password','required dir="ltr" autocomplete="off"')}
  <button class="btn primary">ربط هذا الجهاز</button></form>`)}
  ${panel('النسخ الاحتياطي',icon('database'),`<div class="pad stack"><p>البيانات محفوظة في هذا المتصفح. نزّل نسخة قبل مسح بيانات الموقع أو تغيير الجهاز. الاستعادة لمتجر فارغ فقط.</p>
- ${!demo?`<p>نسخة تلقائية عند أول تشغيل يومي أو مع بداية اليوم والبرنامج مفتوح. آخر ٧ أيام استخدام على هذا المتصفح.</p>${db.backupError?`<p class="error">${esc(db.backupError)}</p>`:''}${btn('copies','النسخ اليومية','database','btn ghost')}`:''}
- ${btn('backup','تنزيل نسخة احتياطية','download','btn ghost')}${reviewCount()?btn('conflicts','سجل تعارضات المزامنة','triangle-alert','btn ghost'):''}${!demo&&!db.state.events.length&&!config?'<label>استعادة نسخة<input type="file" accept=".json" id="restore"></label>':''}</div>`)}${administration()}</div>`
+ <p>نسخة تلقائية عند أول تشغيل يومي أو مع بداية اليوم والبرنامج مفتوح. آخر ٧ أيام استخدام على هذا المتصفح.</p>${db.backupError?`<p class="error">${esc(db.backupError)}</p>`:''}${btn('copies','النسخ اليومية','database','btn ghost')}
+ ${btn('backup','تنزيل نسخة احتياطية','download','btn ghost')}${reviewCount()?btn('conflicts','سجل تعارضات المزامنة','triangle-alert','btn ghost'):''}${!db.state.events.length&&!config?'<label>استعادة نسخة<input type="file" accept=".json" id="restore"></label>':''}</div>`)}${administration()}</div>`
 }
 function help(){
  return heading('المساعدة','دليل سريع لاستخدام البرنامج')+`<div class="card pad guide">
- <h2>بدء العمل</h2><p>افتح الإعدادات واختر بدء العمل الفعلي. سجّل اسم المتجر أو اربط جهازك بخادم المتجر قبل إدخال البيانات على جهاز إضافي.</p>
+ <h2>بدء العمل</h2><p>من الإعدادات، سجّل اسم المتجر وفعّل حساب الأدمن من قسم الموظفين. لو عندك متجر على الخادم، اربط الجهاز قبل إدخال أي أصناف أو فواتير.</p>
  <h2>ورديات الخزنة</h2><p>ابدأ بعهدة الدرج. كل حركة نقدية على الجهاز أثناء الوردية تدخل في الرصيد المتوقع. عند الإغلاق أدخل المبلغ الفعلي وسجّل سبب أي فرق.</p>
  <h2>الموظفون والمرتجعات</h2><p>من الموظفين، فعّل حساب الأدمن ثم أنشئ حسابًا لكل موظف وحدد صلاحياته. يمكن لمن يملك صلاحية المرتجعات فتح الفواتير وإرجاع الكمية المتبقية. يخصم البرنامج المرتجع من الدين المتبقي على الفاتورة والحساب أولًا.</p>
+ <h2>الدخول من جهاز جديد</h2><p>افتح رابط المحل على جهاز موثوق وأدخل اسم الموظف وكلمة المرور. يتطلب أول دخول اتصالًا بالخادم. بعد ذلك يستطيع آخر حساب دخل على الجهاز العمل دون إنترنت. أكمل المزامنة قبل تبديل الحساب.</p>
  <h2>تعليق الفاتورة والأسعار</h2><p>اختر قطاعي أو جملة قبل إضافة الأصناف. لكل وحدة سعر جملة مستقل في بيانات الصنف. عند تغيير نوع السعر يطلب البرنامج تأكيد إعادة التسعير. اضغط تعليق ثم المعلّقة لاستكمال الفاتورة بنفس الحساب على نفس الجهاز. تُحفظ المسودات محليًا ولا تحجز مخزونًا.</p>
  <h2>الصلاحية والتالف</h2><p>أدخل تاريخ انتهاء الرصيد الافتتاحي في بيانات الصنف، ثم تاريخ الدفعة في كل فاتورة شراء. سجّل دفعات الصنف بالوحدة نفسها وتواريخ مختلفة في فواتير منفصلة. يظهر التنبيه قبل ٣٠ يومًا وعند الانتهاء. لتسجيل خسارة من المخزون، اختر تالف / هالك بجوار الصنف وحدّد الدفعة والسبب.</p>
  <h2>الكراتين والقطع</h2><p>في المخزون، أدخل رصيد الصنف بالقطع وحدّد عدد القطع في الكرتونة. يمكن تسجيل سعر وباركود منفصلين للكرتونة. في البيع والشراء اختر بالقطعة أو بالكرتونة قبل إضافة كل صنف، أو بدّل الوحدة في السطر. لو للصنف باركود واحد، المسح يضيفه بالوحدة المختارة. لو عنده باركودان، كل باركود يضيف الوحدة الخاصة به. عند الإرجاع اختر قطعة أو كرتونة من السطر الأصلي.</p>
@@ -715,7 +710,7 @@ function refresh(changed){
  if(changed){
    m=db.snapshot()
    if(locked()||document.body.classList.contains('locked')){
-     if(!db.state.revoked&&document.body.classList.contains('locked')&&$('#loginError')&&document.activeElement?.name==='password'){
+     if(!db.state.revoked&&$('.login select')&&document.activeElement?.name==='password'){
        const select=$('.login select')
        const accounts=[...m.staff.values()].filter(u=>u.active)
        const previous=select.value
@@ -723,6 +718,7 @@ function refresh(changed){
        if(select.value!==previous)document.activeElement.value=''
        return
      }
+     if(!db.state.revoked&&db.state.config?.staff&&$('.pairing form')?.contains(document.activeElement))return
      return render()
    }
    const editing=main.contains(document.activeElement)&&document.activeElement.matches('input,select')
@@ -774,16 +770,17 @@ function mayAct(a,id){
  return !!key&&has(key)
 }
 async function action(a,id){
- if(locked()&&!['live','close','forgot'].includes(a))return
- if(a==='forgot'&&m.recovery&&!db.state.revoked){
+ if(locked()&&!['close','forgot'].includes(a))return
+ if(!db.state.config?.staff&&a==='forgot'&&m.recovery&&!db.state.revoked){
    return dialog('استرجاع الأدمن الرئيسي',`<div class="stack"><p>أدخل الرمز الذي حفظته مسبقًا. بعد الاستخدام، أنشئ رمزًا جديدًا من الإعدادات.</p>
    ${field('رمز الاسترجاع','code','','password','required dir="ltr" autocomplete="off"')}
    ${field('كلمة المرور الجديدة','password','','password','required minlength="8" autocomplete="new-password"')}
    ${field('تأكيد كلمة المرور','confirm','','password','required minlength="8" autocomplete="new-password"')}</div>`,'recover','تعيين كلمة مرور جديدة')
  }
- if(!admin()&&!mayAct(a,id)&&!(a==='live'&&demo&&locked()))throw Error('ليست لديك صلاحية لهذه العملية')
+ if(!admin()&&!mayAct(a,id))throw Error('ليست لديك صلاحية لهذه العملية')
  const p=m.goods.get(id),person=m.people.get(id)
  switch(a){
+ case 'staffSignIn':if(freshDevice()&&localHost)return dialog('دخول موظف المحل',employeeFields(true),'employeeLogin','تسجيل الدخول');return
  case 'page':reportPage=+id;render();return
   case 'go':return go(id)
  case 'logout':resetSession();return render()
@@ -857,8 +854,6 @@ async function action(a,id){
  }
  case 'clear':if(confirm('إفراغ الفاتورة الحالية؟')){setDraft(view,freshDraft());saveDesk();render()}return
  case 'checkout':return checkout()
- case 'live':return dialog('بدء العمل الفعلي','<p>هتفتح بيانات متجرك الحقيقي من غير أصناف التجربة. لو ده جهاز إضافي، اربطه بالخادم من الإعدادات قبل إضافة أي بيانات.</p>','live','فتح المتجر')
- case 'demo':return db.changeMode('demo')
  case 'sync':await db.sync(refresh);return
  case 'unlink':
   if(confirm('فصل المزامنة والإبقاء على بيانات المتجر بهذا الجهاز؟')){await db.update(s=>s.config=null);render()}
@@ -989,8 +984,45 @@ document.addEventListener('submit',async e=>{
  submit.disabled=true
  try{
   let event,nextReport
-  if(db.state.revoked||locked()&&!['login','live','recover'].includes(type))throw Error('سجّل الدخول أولًا')
-  if(!admin()&&!['login','live','recover','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
+  if(type==='employeeLogin'&&!db.state.revoked&&(freshDevice()||db.state.config?.staff)){
+   const label=submit.innerHTML
+   submit.textContent='جارٍ تسجيل الدخول…'
+   if($('#loginError'))$('#loginError').textContent=''
+   try{
+    session=await db.loginStaff(localHost?d.url:location.origin,d.username,d.password)
+    modal.close()
+    m=db.snapshot()
+    view=startView()
+    render()
+    db.sync(refresh)
+   }catch(err){
+    if(db.state.revoked)render()
+    else throw err
+   }finally{
+    form.elements.password.value=''
+    submit.innerHTML=label
+   }
+   return
+  }
+  if(type==='pair'&&needsLink()&&!db.state.revoked){
+   submit.textContent='جاري ربط الجهاز…'
+   try{
+    if(await db.link(location.origin,d.key.trim(),d.terminal)){
+     if(!db.snapshot().staff.size)view='team'
+     render()
+     await db.sync(refresh)
+     toast(db.error||'تم ربط الجهاز')
+    }
+   }finally{
+    submit.textContent='ربط هذا الجهاز'
+    form.elements.key.value=''
+     submit.innerHTML='ربط جهاز الإدارة'
+   }
+   return
+  }
+  if(db.state.config?.staff&&['login','recover'].includes(type))throw Error('استخدم تسجيل دخول الموظفين')
+  if(db.state.revoked||locked()&&!['login','recover'].includes(type))throw Error('سجّل الدخول أولًا')
+  if(!admin()&&!['login','recover','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
   switch(type){
    case 'recover':{
     if(!m.recovery||d.password!==d.confirm)throw Error('تأكد من رمز الاسترجاع وتطابق كلمتي المرور')
@@ -1038,7 +1070,6 @@ document.addEventListener('submit',async e=>{
     event=stamp('refund',{original,amount:sum,paid,items,reason:d.reason.trim()})
     break
    }
-   case 'live':return db.changeMode('live')
    case 'shop':event=stamp('shop',{name:d.name.trim(),owner:d.owner.trim()});break
    case 'link':
     if(await db.link(d.url.trim(),d.key.trim(),d.terminal)){render();await db.sync(refresh);toast(db.error||'تم ربط الجهاز')}
@@ -1088,7 +1119,7 @@ try{
  await db.init()
  render()
  db.listen(refresh)
- if(!demo)navigator.storage?.persist?.().catch(()=>{})
+ navigator.storage?.persist?.().catch(()=>{})
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>toast('تعذّر تجهيز التشغيل دون اتصال'))
 }catch(err){
  main.textContent='تعذّر فتح المتجر. استخدم متصفحًا حديثًا على localhost أو HTTPS مع تفعيل التخزين المحلي.'
@@ -1108,6 +1139,12 @@ function resetSession(){
  modal.close()
  modal.replaceChildren()
 }
+function employeeFields(local=false){
+ return `<div class="stack">
+ ${local?field('رابط خادم المحل','url',location.origin,'url','required dir="ltr" placeholder="https://..."'):''}
+ ${field('اسم الموظف','username','','text','required autocomplete="username" spellcheck="false"')}
+ ${field('كلمة المرور','password','','password','required autocomplete="current-password"')}</div>`
+}
 function loginPage(){
  resetSession()
  document.body.classList.add('locked')
@@ -1118,15 +1155,36 @@ function loginPage(){
   main.innerHTML=`<section class="login card"><h1>تم فصل الجهاز</h1><p>أوقف الأدمن الوصول لهذا الجهاز. بقيت الحركات المعلّقة على الجهاز. تُستأنف المزامنة عند السماح له مجددًا.</p></section>`
   return
  }
+ if(needsLink()||db.state.config?.staff){
+  const first=needsLink()
+  document.title='تسجيل الدخول | '+(first?'نظام إدارة المتجر':m.shop.name)
+  main.innerHTML=`<section class="login card pairing">
+  <img src="/mark.svg" width="58" height="58" alt="">
+  <h1>${first?'تسجيل الدخول':esc(m.shop.name)}</h1>
+  <p>${first?'المتجر فارغ على هذا الجهاز. سجّل الدخول لعرض بيانات المحل حسب صلاحياتك.':db.state.reauth?'تغيّرت بيانات الحساب. اتصل بالخادم وسجّل الدخول من جديد.':'أدخل بيانات حسابك لفتح المتجر'}</p>
+  <form class="stack" data-form="employeeLogin">
+  ${employeeFields()}
+  <button class="btn primary">تسجيل الدخول ${icon('arrow-left',18)}</button></form>
+  ${!first?'':`<details class="ownerSetup"><summary>إعداد جهاز الإدارة لأول مرة</summary>
+  <form class="stack" data-form="pair" autocomplete="off">
+  <span class="hint">للأدمن فقط. اربط الجهاز بمفتاح المتجر، ثم فعّل حساب الأدمن الرئيسي إذا لم يكن موجودًا.</span>
+  ${field('اسم الجهاز','terminal','كاشير '+short(db.state.device),'text','required')}
+  ${field('مفتاح ربط المتجر','key','','password','required dir="ltr" autocomplete="off" spellcheck="false"')}
+  <button class="btn ghost">ربط جهاز الإدارة</button></form></details>`}
+  <div id="loginError" role="alert" class="error"></div>
+  <div class="pairingNote">${icon('cloud-check',18)}<span>${first?'استخدم جهازًا موثوقًا. بعد أول دخول تُحفظ بيانات العمل على الجهاز لتتمكن من البيع دون إنترنت.':'يمكن لآخر موظف استخدم الجهاز الدخول دون إنترنت. تتزامن الحركات عند عودة الاتصال.'}</span></div>
+  </section>`
+  return
+ }
  const users=[...m.staff.values()].filter(u=>u.active)
- main.innerHTML=`<section class="login card"><img src="/mark.svg" width="56" alt=""><h1>${esc(m.shop.name)}</h1><p>${demo?'تسجيل الدخول إلى النسخة التجريبية':'اختر حسابك لتسجيل الدخول'}</p>
+ main.innerHTML=`<section class="login card"><img src="/mark.svg" width="56" alt=""><h1>${esc(m.shop.name)}</h1><p>اختر حسابك لتسجيل الدخول</p>
  <form data-form="login" class="stack">
  <label>الموظف<select name="id">${options(users.map(u=>[u.key,u.name+' · '+jobName(u)]),currentShift()?.actor)}</select></label>
  ${field('كلمة المرور','password','','password','required autocomplete="current-password"')}
  <div id="loginError" role="alert" class="error"></div>
  <button class="btn primary">تسجيل الدخول ${icon('arrow-left',18)}</button></form>
  ${m.recovery?btn('forgot','نسيت كلمة مرور الأدمن؟','','link'):''}
- ${demo?btn('live','فتح المتجر الفعلي','','link'):''}</section>`
+ </section>`
 }
 function team(){
  const list=[...m.staff.values()]
@@ -1135,7 +1193,7 @@ function team(){
  if(first)return title+`<section class="card teamStart"><span class="badge blue">${icon('badge-check',32)}</span><h2>حساب الأدمن الرئيسي</h2>
  <p>سجّل اسمك وكلمة مرورك أولًا. بعد التفعيل تقدر تضيف الموظفين وتدّي لكل واحد الصلاحيات المناسبة لشغله.</p>
  <div class="tools">${['كاشير','أمين مخزن','محاسب','مشرف','أدمن'].map(t=>pill(t)).join('')}</div></section>
- <p class="notice">${icon('info',18)} أغلق الورديات وزامن الأجهزة قبل التفعيل. أنشئ حساب الأدمن الرئيسي مرة واحدة على جهاز واحد.${demo?' أنت الآن في التجربة، ولن تنتقل الحسابات إلى المتجر الفعلي.':''}</p>`
+ <p class="notice">${icon('info',18)} أغلق الورديات وزامن الأجهزة قبل التفعيل. أنشئ حساب الأدمن الرئيسي مرة واحدة على جهاز واحد.</p>`
  const active=list.filter(u=>u.active).length
  const records=list.map(u=>{
   const editable=canManage(operator(),u)
@@ -1148,7 +1206,7 @@ function team(){
  return title+panel('فريق المتجر · '+list.length,`<div class="tools">${pill('نشط · '+active,'green')}${pill('موقوف · '+(list.length-active),'red')}</div>`,table(['الموظف','الدور','الصلاحيات','الحالة','الإجراءات'],records),'staffList')+
  `<div class="settings teamInfo">${panel('صلاحيات الإدارة',icon('badge-check'),'<p class="pad">الأدمن الرئيسي وحده يرقّي الموظفين إلى أدمن أو يسحب منهم الدور. الأدمن الإضافي يدير حسابات الموظفين وإعدادات المتجر، ولا يعدّل حسابات الأدمن الآخرين.</p>')}
  ${panel('تخصيص صلاحيات الموظف',icon('clipboard-check'),'<p class="pad">اختر دورًا جاهزًا ثم عدّل الاختيارات. اضغط على عدد الصلاحيات لمراجعتها. عند تعديل حساب موظف سيُطلب منه تسجيل الدخول بعد المزامنة.</p>')}</div>
- <p class="notice">${icon('info',18)} استخدم أجهزة موثوقة. كل جهاز مرتبط يحفظ نسخة كاملة من البيانات للعمل دون إنترنت. زامن أجهزة الموظف قبل تغيير صلاحياته.</p>`
+ <p class="notice">${icon('info',18)} استخدم أجهزة موثوقة. جهاز الإدارة يحفظ نسخة كاملة، وأجهزة الموظفين تحفظ بيانات العمل حسب صلاحياتهم للعمل دون إنترنت. زامن أجهزة الموظف قبل تغيير صلاحياته.</p>`
 }
 function accessInfo(id){
  const user=m.staff.get(id)

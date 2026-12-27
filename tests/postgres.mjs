@@ -108,6 +108,16 @@ test('PostgreSQL schema, offline retries, concurrent batches, rollback, signed r
     assert.equal(copy.prepare("SELECT v FROM meta WHERE k='store'").get().v,init.store)
     assert.equal(copy.prepare('SELECT count(*) AS n FROM terminals').get().n,2)
   }finally{copy.close()}
+  const token=uid()+uid(),device=uid()
+  const login=await fetch(url+'/staff-login',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({device,name:admin.name,password,storeId:init.store})})
+  assert.equal(login.status,200)
+  assert.equal((await login.json()).actor,admin.key)
+  const limited=stamp('staff',{key:'warehouse',name:'Warehouse',role:'employee',permissions:['stock'],active:true,rev:'',auth:await credentials(uid())})
+  const created=await sign({...limited,device},session)
+  assert.equal((await push(token,[created],{staff:admin.key})).status,200)
+  assert.equal((await push(token,[],{staff:limited.key})).status,403)
+  assert.equal((await push(a.token,[],{since:204})).rows[0].event.key,limited.key)
   failHealth=true
   assert.equal((await fetch(url+'/health')).status,503)
   failHealth=false

@@ -44,6 +44,24 @@ async function pdf(name,options){
 try{
  await page.goto('http://127.0.0.1:'+server.address().port)
  await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true))
+ // A fresh store has no stock. Create only the rows this test needs.
+ await page.waitForSelector('.metric')
+ await page.evaluate(async()=>{
+   const db=await import('/storage.js')
+   const {stamp}=await import('/model.js')
+   const lines=[
+     ['1003','لبن كامل الدسم',4600],['1004','أرز مصري ١ كجم',3800,'2004'],
+     ['1005','مكرونة',1900],['1009','مياه معدنية',1000,'2009'],
+     ['1010','عصير مانجو',2400],['1013','تفاح أحمر',6500]
+   ]
+   for(const [code,name,price,packCode] of lines){
+     await db.add(stamp('product',{key:code,name,code,price,cost:700,min:0,open:120000,
+       unit:code==='1013'?'كجم':'قطعة',category:'بقالة',...(packCode?{packSize:12,packCode}:{})}))
+   }
+   await db.add(stamp('party',{kind:'customer',name:'عميل',phone:'',key:'customer'}))
+ })
+ await page.reload()
+ await page.waitForSelector('.metric')
  await page.evaluate(()=>{
    window.addEventListener('beforeprint',()=>{
      const invoice=document.querySelector('#invoicePrint')

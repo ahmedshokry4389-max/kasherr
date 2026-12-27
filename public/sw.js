@@ -1,5 +1,5 @@
-const version='baqala-v14'
-const files=['/','/index.html','/app.webmanifest','/mark.svg','/style.css','/app.js','/scanner.js','/zxing.js','/auth.js','/access.js','/art.js','/icons.js','/model.js','/storage.js','/cairo-arabic-wght-normal.woff2','/cairo-latin-wght-normal.woff2']
+const version='baqala-v16'
+const files=['/','/index.html','/app.webmanifest','/mark.svg','/style.css','/app.js','/scanner.js','/zxing.js','/auth.js','/access.js','/scope.js','/art.js','/icons.js','/model.js','/storage.js','/cairo-arabic-wght-normal.woff2','/cairo-latin-wght-normal.woff2']
 self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(files))))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
   for(const k of await caches.keys())if(k.startsWith('baqala-')&&k!==version)await caches.delete(k)

@@ -1,6 +1,8 @@
 import {createServer} from 'node:http'
 import {openSQLite,connectPostgres} from './database.js'
-import {payload} from './public/auth.js'
+import {employeeView} from './public/scope.js'
+import {isAdmin} from './public/access.js'
+import {payload,sign,unlock} from './public/auth.js'
 import {randomBytes, timingSafeEqual, createHash, createPublicKey, verify as verifyData} from 'node:crypto'
 import {chownSync,readFileSync, readdirSync, renameSync, unlinkSync, mkdirSync, existsSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -80,7 +82,61 @@ export function createSyncServer(db,secret,folder){
   timer.unref()
   const invalidKey=[401,{error:'مفتاح الربط غير صحيح أو تم تغيير ربط الجهاز'}]
   const invalidBatch=[400,{error:'راجع بيانات المزامنة'}]
-  async function sync(query,store,{master,tokenHash,since,events,storeId,enroll}){
+  // Only a valid account can register a device without the owner's pairing key.
+  // Keep the credential check outside the write transaction, then recheck the
+  // account revision and device state under the same store lock as sync.
+  const loginDenied=[401,{error:'راجع اسم الموظف وكلمة المرور أو تواصل مع الأدمن'}]
+  const loginGrant=id=>'staff-device:'+id
+  const attempts=new Map()
+  let checking=0
+  async function account(query,store,name){
+    const [{n}]=await query('SELECT coalesce(max(seq),0) AS n FROM events')
+    const m=await ledger(query,store,n)
+    const matches=[...m.staff.values()].filter(u=>u.name.trim().toLowerCase()===name)
+    return {user:matches.length===1?matches[0]:null,m}
+  }
+  async function staffLogin(input,tokenHash){
+    const {name,password,device,storeId}=input||{}
+    if(typeof name!=='string'||!name.trim()||name.length>100||typeof password!=='string'||!password||password.length>100||
+      typeof device!=='string'||!/^[-a-zA-Z0-9]{8,80}$/.test(device))return loginDenied
+    const username=name.trim().toLowerCase()
+    const now=Date.now()
+    for(const [key,a] of attempts)if(a.until<=now)attempts.delete(key)
+    const counter=attempts.get(username)||{count:0,until:now+60000}
+    if(checking>=4||attempts.size>=80||counter.count>=8)return [429,{error:'محاولات دخول كثيرة. انتظر دقيقة ثم حاول مرة أخرى.'}]
+    counter.count++
+    attempts.set(username,counter)
+    checking++
+    try{
+      const {user}=await db.transaction((q,id)=>account(q,id,username))
+      // Use the same password derivation for an unknown name. No staff list,
+      // password, wrapped keys or store records are returned before verification.
+      const dummy={auth:{iv:'AAAAAAAAAAAAAAAA',salt:'AAAAAAAAAAAAAAAAAAAAAA==',sealed:'AAAA'}}
+      try{
+        const session=await unlock(user||dummy,password)
+        if(!user?.active)return loginDenied
+        verifyEvent(await sign({challenge:randomBytes(24).toString('hex')},session),user.auth.pub)
+      }catch{return loginDenied}
+      return await db.transaction(async(query,store)=>{
+        if(storeId&&storeId!==store)return [409,{error:'الخادم مرتبط بمتجر مختلف'}]
+        const {user:current,m}=await account(query,store,username)
+        if(!current?.active||current.key!==user.key||current.id!==user.id)return loginDenied
+        if(input.pendingActor&&input.pendingActor!==user.key)return [409,{error:'زامن حركات الحساب السابق قبل تبديل الموظف'}]
+        if(m.blocked.has(device))return [403,{revoked:true,error:'تم فصل هذا الجهاز بواسطة الأدمن'}]
+        const [terminal]=await query('SELECT token FROM terminals WHERE id=?',device)
+        const [previous]=await query('SELECT v FROM meta WHERE k=?',loginGrant(device))
+        if(terminal&&(!previous||terminal.token!==tokenHash))return loginDenied
+        const label='كاشير '+device.slice(0,8).toUpperCase()
+        if(terminal)await query('UPDATE terminals SET seen=? WHERE id=?',Date.now(),device)
+        else await query('INSERT INTO terminals(id,token,name,seen) VALUES(?,?,?,?)',device,tokenHash,label,Date.now())
+        await query('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',loginGrant(device),
+          JSON.stringify({actor:user.key,rev:user.id}))
+        attempts.delete(username)
+        return [200,{store,actor:user.key,name:label}]
+      })
+    }finally{checking--}
+  }
+  async function sync(query,store,{master,tokenHash,since,events,storeId,enroll,staff}){
     const [client]=master?[]:await query('SELECT id FROM terminals WHERE token=?',tokenHash)
     if(!master&&!client)return invalidKey
     if(storeId&&storeId!==store)return [409,{error:'الخادم مرتبط بمتجر مختلف'}]
@@ -91,6 +147,16 @@ export function createSyncServer(db,secret,folder){
     const device=client?.id||enroll?.id
     const m=await ledger(query,store,n)
     if(device&&m.blocked.has(device))return [403,{revoked:true,error:'تم فصل هذا الجهاز بواسطة الأدمن'}]
+    let grant
+    if(client){
+      const [row]=await query('SELECT v FROM meta WHERE k=?',loginGrant(device))
+      if(row){
+        grant=JSON.parse(row.v)
+        const user=m.staff.get(grant.actor)
+        if(!user?.active||user.id!==grant.rev||staff!==grant.actor)return [403,{reauth:true,error:'تغيّرت بيانات الحساب. سجّل الدخول مجددًا.'}]
+        if(events.some(e=>e.actor!==grant.actor||e.device!==device))return [403,{error:'الحركات تخص حسابًا أو جهازًا آخر'}]
+      }
+    }
     if(events.length){
       const previous=await query('SELECT id,body FROM events WHERE id IN ('+events.map(()=>'?').join(',')+')',...events.map(e=>e.id))
       const seen=new Map(previous.map(row=>[row.id,row.body]))
@@ -120,8 +186,13 @@ export function createSyncServer(db,secret,folder){
     }
     if(enroll){
       await query('INSERT INTO terminals(id,token,name,seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,name=excluded.name,seen=excluded.seen',device,hash('Bearer '+enroll.token).toString('hex'),enroll.name.trim(),Date.now())
+      await query('DELETE FROM meta WHERE k=?',loginGrant(device))
     }
     if(client)await query('UPDATE terminals SET seen=? WHERE id=? AND seen<?',Date.now(),device,Date.now()-60000)
+    if(grant&&!isAdmin(m.staff.get(grant.actor))){
+      const scope=since<version||events.length?employeeView(m,m.staff.get(grant.actor),device,version):undefined
+      return [200,{store,rows:[],more:false,scope,upto:version}]
+    }
     const reviews=(await query('SELECT * FROM reviews ORDER BY time DESC')).filter(x=>!m.reviewed.has(x.id)).slice(0,200).map(x=>({...x,time:Number(x.time)}))
     const devices=(await query('SELECT id,name,seen FROM terminals ORDER BY seen DESC')).map(x=>({...x,seen:Number(x.seen)}))
     const rows=await query('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 201',since)
@@ -136,7 +207,9 @@ export function createSyncServer(db,secret,folder){
     if(path==='/health'){
       try{await db.latest();return send(200,{ok:true})}catch{return send(503,{ok:false})}
     }
-    if(path==='/sync'){
+    if(path==='/sync'||path==='/staff-login'){
+      const login=path==='/staff-login'
+      res.setHeader('Cache-Control','no-store')
       const origin=req.headers.origin||''
       if(/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)||origin===process.env.ALLOWED_ORIGIN){
         res.setHeader('Access-Control-Allow-Origin',origin)
@@ -148,16 +221,18 @@ export function createSyncServer(db,secret,folder){
       const master=timingSafeEqual(hash(authorization),hash('Bearer '+secret))
       const tokenHash=hash(authorization).toString('hex')
       if(req.method!=='POST'||!authorization.startsWith('Bearer '))return send(...invalidKey)
+      if(login&&!/^Bearer [a-f0-9-]{72}$/.test(authorization))return send(...loginDenied)
       let data
       try{
         const parts=[]
         let n=0
-        for await(const part of req){n+=part.length;if(n>8e6)return send(413,{});parts.push(part)}
+        for await(const part of req){n+=part.length;if(n>(login?4096:8e6))return send(413,{});parts.push(part)}
         data=JSON.parse(Buffer.concat(parts).toString())
         const {since,events}=data
-        if(!Number.isSafeInteger(since)||since<0||!Array.isArray(events)||events.length>100||!events.every(valid))return send(...invalidBatch)
+        if(!login&&(!Number.isSafeInteger(since)||since<0||!Array.isArray(events)||events.length>100||!events.every(valid)))return send(...invalidBatch)
       }catch{return send(...invalidBatch)}
       try{
+        if(login)return send(...await staffLogin(data,tokenHash))
         const result=await db.transaction((query,store)=>sync(query,store,{...data,master,tokenHash}))
         if(result[0]===200&&data.events.length&&!lastCopy)daily()
         return send(...result)

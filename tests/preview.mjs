@@ -15,6 +15,6 @@ await page.setViewportSize({width:390,height:844})
 await page.waitForTimeout(350); await page.screenshot({path:'test-results/mobile.png'})
 await page.setViewportSize({width:1280,height:800})
 await page.locator('.module[data-id=sale]').click({timeout:3000})
-await page.locator('.pick').first().click()
+if(await page.locator('.pick').count())await page.locator('.pick').first().click()
 await page.screenshot({path:'test-results/pos.png'})
 }finally{await browser.close()}
