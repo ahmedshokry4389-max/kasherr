@@ -885,7 +885,7 @@ async function action(a,id){
   const dates=await db.copyDates()
   return dialog('النسخ الاحتياطية اليومية',`<p>نزّل النسخة واحتفظ بها خارج الجهاز. للاستعادة استخدم متجرًا فارغًا في وضع العمل الفعلي.</p>
   ${db.backupError?`<p class="error">${esc(db.backupError)}</p>`:''}
-  ${db.state.config?`<p>نسخة الخادم اليومية · ${db.serverBackupError?'تعذّر النسخ':esc(db.serverCopy||'بانتظار المزامنة')} · آخر ١٤ يومًا في مجلد backups</p>`:''}`+
+  ${db.state.config?`<p>نسخة الخادم اليومية · ${db.serverBackupDisabled?'غير مفعّلة لعدم تخصيص مساحة نسخ دائمة':db.serverBackupError?'تعذّر النسخ':esc(db.serverCopy||'بانتظار المزامنة')+' · آخر ١٤ يومًا في مجلد backups'}</p>`:''}`+
   (dates.map(date=>btn('backup',esc(date)+' · تنزيل','download','lowRow',date)).join('')||empty('لا توجد نسخ بعد')))
  }
  case 'backup':{

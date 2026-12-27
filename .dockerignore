@@ -2,4 +2,7 @@
 !public/
 !public/**
 !package.json
+!package-lock.json
+!database.js
+!schema.sql
 !server.js

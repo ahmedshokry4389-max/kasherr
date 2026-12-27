@@ -268,6 +268,8 @@ function adjust(person,amount){
   person.balance=Math.max(0,net)
   person.advance=Math.max(0,-net)
 }
+// The sync server validates in ledger order without rebuilding UI lists per row.
+export {apply as applyLedgerEvent}
 function apply(m,e,verify){
   authorize(m,e,verify)
   const {goods,people,staff,shifts,active}=m

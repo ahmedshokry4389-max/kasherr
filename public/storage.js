@@ -45,7 +45,7 @@ export let state
 export let status='local'
 export let error=''
 export let backupError=''
-export let devices=[],reviews=[],serverCopy='',serverBackupError=false
+export let devices=[],reviews=[],serverCopy='',serverBackupError=false,serverBackupDisabled=false
 export const getEvents=()=>state.events
 export const pending=()=>state.events.length-state.cursor
 
@@ -288,6 +288,7 @@ export async function sync(refresh){
       reviews=result.reviews||[]
       serverCopy=result.lastCopy
       serverBackupError=result.backupError
+      serverBackupDisabled=!!result.backupDisabled
       if(result.rows.length||state.revoked){
         await mutate(async s=>{
           if(s.cursor!==cursor||s.storeId!==storeId||s.config?.key!==config.key)return

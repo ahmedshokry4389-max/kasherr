@@ -1,11 +1,11 @@
 import {createServer} from 'node:http'
-import {DatabaseSync,backup} from 'node:sqlite'
+import {openSQLite,connectPostgres} from './database.js'
 import {payload} from './public/auth.js'
 import {randomBytes, timingSafeEqual, createHash, createPublicKey, verify as verifyData} from 'node:crypto'
 import {chownSync,readFileSync, readdirSync, renameSync, unlinkSync, mkdirSync, existsSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {valid, project, appendEvent, day} from './public/model.js'
+import {valid, project, applyLedgerEvent, day} from './public/model.js'
 
 const home=fileURLToPath(new URL('.', import.meta.url))
 const types={html:'text/html',js:'text/javascript',css:'text/css',woff2:'font/woff2',svg:'image/svg+xml',webmanifest:'application/manifest+json',txt:'text/plain'}
@@ -23,54 +23,110 @@ export function makeServer(folder=process.env.DATA_DIR||join(home,'data'),secret
     if(!existsSync(keyFile)) writeFileSync(keyFile,randomBytes(32).toString('base64url'),{mode:0o600,flag:'wx'})
     secret=readFileSync(keyFile,'utf8').trim()
   }
-  if(secret.length<24) throw Error('SHOP_KEY must be at least 24 characters')
-  const db=new DatabaseSync(join(folder,'store.sqlite'))
-  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT);')
-  db.prepare("INSERT OR IGNORE INTO meta VALUES ('store',?)").run(randomBytes(16).toString('hex'))
-  const store=db.prepare("SELECT v FROM meta WHERE k='store'").get().v
-  const put=db.prepare('INSERT INTO events(id,body) VALUES(?,?)')
-  const lookup=db.prepare('SELECT body FROM events WHERE id=?')
-  const page=db.prepare('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 201')
-  const last=db.prepare('SELECT coalesce(max(seq),0) AS n FROM events')
-  db.exec(`CREATE TABLE IF NOT EXISTS terminals(id TEXT PRIMARY KEY, token TEXT UNIQUE, name TEXT, seen INTEGER);
-    CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY, device TEXT, kind TEXT, reason TEXT, time INTEGER)`)
-  let cache,version=-1
-  function ledger(){
-    const n=last.get().n
-    if(!cache||version!==n){
-      cache=project(db.prepare('SELECT body FROM events ORDER BY seq').iterate().map(r=>JSON.parse(r.body)))
-      version=n
+  validateKey(secret)
+  return createSyncServer(openSQLite(folder),secret,folder)
+}
+
+function validateKey(key){
+  if(typeof key!=='string'||key.length<24)throw Error('SHOP_KEY must be at least 24 characters')
+}
+
+export function createSyncServer(db,secret,folder){
+  validateKey(secret)
+  let cache,version=-1,cachedStore
+  async function ledger(query,store,n){
+    if(!cache||version>n||cachedStore!==store){
+      cache=project([])
+      version=0
+      cachedStore=store
+    }
+    // Another process may have committed while this server was idle.
+    while(version<n){
+      const rows=await query('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 500',version)
+      if(!rows.length)throw Error('Missing events')
+      for(const row of rows){
+        if(row.seq!==version+1)throw Error('Invalid event sequence')
+        applyLedgerEvent(cache,JSON.parse(row.body))
+        version=row.seq
+      }
     }
     return cache
   }
-  const folderCopies=join(folder,'backups')
+  const folderCopies=folder&&join(folder,'backups')
   let copying=false,lastCopy='',backupError=false
   async function daily(){
-    if(copying||!last.get().n)return
+    if(copying||!folderCopies)return
     const today=day(Date.now())
     if(lastCopy===today)return
     copying=true
     try{
+      if(!await db.latest())return
       mkdirSync(folderCopies,{recursive:true,mode:0o700})
       const file=join(folderCopies,'baqala-'+today+'.sqlite')
       if(!existsSync(file)){
         const temp=file+'.partial'
-        await backup(db,temp,{rate:200})
+        await db.copy(temp)
         renameSync(temp,file)
       }
       const copies=readdirSync(folderCopies).filter(x=>/^baqala-\d{4}-\d\d-\d\d\.sqlite$/.test(x)).sort()
       for(const old of copies.slice(0,-14))unlinkSync(join(folderCopies,old))
       lastCopy=today
       backupError=false
-    }catch(err){backupError=true;console.error('Daily SQLite backup failed',err.message)}
+    }catch{backupError=true;console.error('Daily backup failed')}
     finally{copying=false}
   }
   daily()
   const timer=setInterval(daily,60000)
   timer.unref()
-  const terminal=db.prepare('SELECT id FROM terminals WHERE token=?')
-  const devices=db.prepare('SELECT id,name,seen FROM terminals ORDER BY seen DESC')
-  const reports=db.prepare('SELECT * FROM reviews ORDER BY time DESC')
+  const invalidKey=[401,{error:'مفتاح الربط غير صحيح أو تم تغيير ربط الجهاز'}]
+  const invalidBatch=[400,{error:'راجع بيانات المزامنة'}]
+  async function sync(query,store,{master,tokenHash,since,events,storeId,enroll}){
+    const [client]=master?[]:await query('SELECT id FROM terminals WHERE token=?',tokenHash)
+    if(!master&&!client)return invalidKey
+    if(storeId&&storeId!==store)return [409,{error:'الخادم مرتبط بمتجر مختلف'}]
+    const [{n}]=await query('SELECT coalesce(max(seq),0) AS n FROM events')
+    if(since>n)return invalidBatch
+    if(master&&!enroll&&(await query('SELECT 1 FROM terminals LIMIT 1')).length)return [401,{error:'حدّث البرنامج واربط الجهاز بمفتاح المتجر'}]
+    if(enroll&&(!master||typeof enroll.id!=='string'||!/^[-a-zA-Z0-9]{8,80}$/.test(enroll.id)||typeof enroll.token!=='string'||!/^[a-f0-9-]{72}$/.test(enroll.token)||typeof enroll.name!=='string'||!enroll.name.trim()||enroll.name.length>80))return [400,{error:'راجع بيانات الجهاز'}]
+    const device=client?.id||enroll?.id
+    const m=await ledger(query,store,n)
+    if(device&&m.blocked.has(device))return [403,{revoked:true,error:'تم فصل هذا الجهاز بواسطة الأدمن'}]
+    if(events.length){
+      const previous=await query('SELECT id,body FROM events WHERE id IN ('+events.map(()=>'?').join(',')+')',...events.map(e=>e.id))
+      const seen=new Map(previous.map(row=>[row.id,row.body]))
+      const fresh=[]
+      // Validate the whole batch before writing any part, including device changes.
+      for(const event of events){
+        const body=JSON.stringify(event)
+        if(seen.has(event.id)){
+          if(seen.get(event.id)!==body){cache=null;return invalidBatch}
+          continue
+        }
+        try{
+          if(event.type==='device'&&device&&event.key===device)throw Error('لا يمكنك فصل جهازك الحالي')
+          applyLedgerEvent(m,event,verifyEvent)
+        }catch(err){
+          cache=null
+          if(device)await query('INSERT INTO reviews(id,device,kind,reason,time) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING',event.id,device,event.type,err.message,Date.now())
+          return [409,{rejected:event.id,error:err.message}]
+        }
+        seen.set(event.id,body)
+        fresh.push([n+fresh.length+1,event.id,body])
+      }
+      if(fresh.length){
+        await query('INSERT INTO events(seq,id,body) VALUES '+fresh.map(()=>'(?,?,?)').join(','),...fresh.flat())
+        version=n+fresh.length
+      }
+    }
+    if(enroll){
+      await query('INSERT INTO terminals(id,token,name,seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,name=excluded.name,seen=excluded.seen',device,hash('Bearer '+enroll.token).toString('hex'),enroll.name.trim(),Date.now())
+    }
+    if(client)await query('UPDATE terminals SET seen=? WHERE id=? AND seen<?',Date.now(),device,Date.now()-60000)
+    const reviews=(await query('SELECT * FROM reviews ORDER BY time DESC')).filter(x=>!m.reviewed.has(x.id)).slice(0,200).map(x=>({...x,time:Number(x.time)}))
+    const devices=(await query('SELECT id,name,seen FROM terminals ORDER BY seen DESC')).map(x=>({...x,seen:Number(x.seen)}))
+    const rows=await query('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 201',since)
+    return [200,{store,devices,reviews,lastCopy,backupError,backupDisabled:!folderCopies,rows:rows.slice(0,200).map(r=>({seq:r.seq,event:JSON.parse(r.body)})),more:rows.length>200}]
+  }
   const server=createServer(async(req,res)=>{
     const send=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body))}
     res.setHeader('X-Content-Type-Options','nosniff')
@@ -78,7 +134,7 @@ export function makeServer(folder=process.env.DATA_DIR||join(home,'data'),secret
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
     const path=req.url.split('?')[0]
     if(path==='/health'){
-      try{last.get();return send(200,{ok:true})}catch{return send(503,{ok:false})}
+      try{await db.latest();return send(200,{ok:true})}catch{return send(503,{ok:false})}
     }
     if(path==='/sync'){
       const origin=req.headers.origin||''
@@ -91,52 +147,24 @@ export function makeServer(folder=process.env.DATA_DIR||join(home,'data'),secret
       const authorization=req.headers.authorization||''
       const master=timingSafeEqual(hash(authorization),hash('Bearer '+secret))
       const tokenHash=hash(authorization).toString('hex')
-      const client=master?null:terminal.get(tokenHash)
-      if(req.method!=='POST'||(!master&&!client))return send(401,{error:'مفتاح الربط غير صحيح أو تم تغيير ربط الجهاز'})
+      if(req.method!=='POST'||!authorization.startsWith('Bearer '))return send(...invalidKey)
+      let data
       try{
         const parts=[]
         let n=0
         for await(const part of req){n+=part.length;if(n>8e6)return send(413,{});parts.push(part)}
-        const {since,events,storeId,enroll}=JSON.parse(Buffer.concat(parts).toString())
-        if(storeId&&storeId!==store)return send(409,{error:'الخادم مرتبط بمتجر مختلف'})
-        if(!Number.isSafeInteger(since)||since<0||since>last.get().n||!Array.isArray(events)||events.length>100||!events.every(valid))return send(400,{error:'راجع بيانات المزامنة'})
-        if(master&&!enroll&&db.prepare('SELECT 1 FROM terminals LIMIT 1').get())return send(401,{error:'حدّث البرنامج واربط الجهاز بمفتاح المتجر'})
-        const m=ledger()
-        if(client&&terminal.get(tokenHash)?.id!==client.id)return send(401,{error:'تم تغيير ربط الجهاز'})
-        const device=client?.id||enroll?.id
-        if(device&&m.blocked.has(device))return send(403,{revoked:true,error:'تم فصل هذا الجهاز بواسطة الأدمن'})
-        if(enroll){
-          if(!master||!/^[-a-zA-Z0-9]{8,80}$/.test(enroll.id)||typeof enroll.token!=='string'||!/^[a-f0-9-]{72}$/.test(enroll.token)||typeof enroll.name!=='string'||!enroll.name.trim()||enroll.name.length>80)return send(400,{error:'راجع بيانات الجهاز'})
-          db.prepare('INSERT INTO terminals VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,name=excluded.name,seen=excluded.seen').run(device,hash('Bearer '+enroll.token).toString('hex'),enroll.name.trim(),Date.now())
-        }
-        if(client)db.prepare('UPDATE terminals SET seen=? WHERE id=? AND seen<?').run(Date.now(),device,Date.now()-60000)
-        db.exec('BEGIN IMMEDIATE')
-        try{
-          for(const event of events){
-            const old=lookup.get(event.id), body=JSON.stringify(event)
-            if(!old){
-              if(event.type==='device'&&device&&event.key===device)throw Object.assign(Error('لا يمكنك فصل جهازك الحالي'),{eventId:event.id})
-              appendEvent(m,event,verifyEvent)
-              put.run(event.id,body)
-            }else if(old.body!==body) throw Error('Duplicate ID')
-          }
-          version=last.get().n
-          const reviews=reports.all().filter(x=>!m.reviewed.has(x.id)).slice(0,200)
-          const terminals=devices.all()
-          const rows=page.all(since)
-          db.exec('COMMIT')
-          if(events.length&&!lastCopy)daily()
-          return send(200,{store,devices:terminals,reviews,lastCopy,backupError,rows:rows.slice(0,200).map(r=>({seq:r.seq,event:JSON.parse(r.body)})),more:rows.length>200})
-        }catch(err){
-          cache=null
-          db.exec('ROLLBACK')
-          if(err.eventId&&events.some(e=>e.id===err.eventId)){
-            if(device)db.prepare('INSERT OR IGNORE INTO reviews VALUES(?,?,?,?,?)').run(err.eventId,device,events.find(e=>e.id===err.eventId).type,err.message,Date.now())
-            return send(409,{rejected:err.eventId,error:err.message})
-          }
-          throw err
-        }
-      }catch{return send(400,{error:'تعذر قبول الحركات. راجع نسخة البيانات.'})}
+        data=JSON.parse(Buffer.concat(parts).toString())
+        const {since,events}=data
+        if(!Number.isSafeInteger(since)||since<0||!Array.isArray(events)||events.length>100||!events.every(valid))return send(...invalidBatch)
+      }catch{return send(...invalidBatch)}
+      try{
+        const result=await db.transaction((query,store)=>sync(query,store,{...data,master,tokenHash}))
+        if(result[0]===200&&data.events.length&&!lastCopy)daily()
+        return send(...result)
+      }catch{
+        cache=null
+        return send(503,{error:'تعذّر الاتصال بقاعدة بيانات المتجر. أعد المزامنة لاحقًا.'})
+      }
     }
     const file=path==='/'?'index.html':path.slice(1)
     if(!/^[a-zA-Z0-9_-]+\.[a-z0-9]+$/.test(file)||!Object.hasOwn(types,file.split('.')[1]))return send(404,{})
@@ -154,7 +182,8 @@ export function makeServer(folder=process.env.DATA_DIR||join(home,'data'),secret
   return server
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
-  if(process.env.RAILWAY_PROJECT_ID && process.env.RAILWAY_VOLUME_MOUNT_PATH!=='/data'){
+  const cloud=process.env.DATABASE_URL!==undefined
+  if(!cloud && process.env.RAILWAY_PROJECT_ID && process.env.RAILWAY_VOLUME_MOUNT_PATH!=='/data'){
     throw Error('Attach persistent Railway storage at /data before starting Baqala')
   }
   if(process.env.RAILWAY_PROJECT_ID && (!/^[A-Za-z0-9_-]{32,100}$/.test(process.env.SHOP_KEY||'') || process.env.DATA_DIR!=='/data')){
@@ -167,5 +196,19 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     process.setuid(1000)
   }
   const port=Number(process.env.PORT||4173),host=process.env.HOST||'127.0.0.1'
-  makeServer().listen(port,host,()=>console.log('Baqala running at http://'+host+':'+port))
+  let server
+  if(cloud){
+    validateKey(process.env.SHOP_KEY)
+    const folder=process.env.RAILWAY_PROJECT_ID
+      ?(process.env.RAILWAY_VOLUME_MOUNT_PATH==='/data'?'/data':null)
+      :process.env.DATA_DIR
+    try{
+      const db=await connectPostgres(process.env.DATABASE_URL,process.env.PG_CA_CERT)
+      server=createSyncServer(db,process.env.SHOP_KEY,folder)
+    }catch{
+      console.error('PostgreSQL startup failed. Check DATABASE_URL, TLS and schema permissions.')
+      process.exitCode=1
+    }
+  }else server=makeServer()
+  server?.listen(port,host,()=>console.log('Baqala running at http://'+host+':'+port+' ('+(cloud?'PostgreSQL':'SQLite')+')'))
 }
