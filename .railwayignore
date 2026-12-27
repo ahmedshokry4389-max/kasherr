@@ -1,0 +1,15 @@
+data/
+node_modules/
+tests/
+*.zip
+*.png
+.env*
+.git/
+*.sqlite*
+*.txt
+!public/*-LICENSE.txt
+*.cmd
+README.md
+launch.js
+compose.yaml
+Caddyfile

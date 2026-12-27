@@ -1,0 +1,12 @@
+node_modules/
+data/
+*.zip
+*.png
+.env
+.env.*
+*.sqlite*
+shop-key.txt
+baqala-*.json
+*.log
+.railway/
+

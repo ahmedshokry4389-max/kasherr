@@ -1,0 +1,1348 @@
+import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
+import {credentials,unlock} from './auth.js'
+import {stamp,uid,day,refundQuote,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validQty,fractional} from './model.js'
+import * as db from './storage.js'
+import {art} from './art.js'
+import {icons} from './icons.js'
+import {scanBarcode,closeScanner} from './scanner.js'
+const $=s=>document.querySelector(s)
+const main=$('#main'), modal=$('#modal')
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const icon=(name,size=20)=>icons[name].replace('<svg ',`<svg aria-hidden="true" style="width:${size}px;height:${size}px" `)
+const money=n=>(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const cash=n=>`<bdi>${money(n)}</bdi> <small>ج.م</small>`
+const qty=n=>Number((n/1000).toFixed(3))
+// Old products, saved carts and historical invoices may contain a number as
+// the unit name. It is a label only, never part of the quantity or pack size.
+const hasUnitName=unit=>typeof unit==='string'&&/\p{L}/u.test(unit)
+const unitName=unit=>hasUnitName(unit)?unit.trim():'قطعة'
+function quantityText(count,unit){
+ const name=unitName(unit)
+ const plural=Number.isInteger(count)&&count>=3&&count<=10
+ return count+' '+(plural&&name==='قطعة'?'قطع':plural&&name==='كرتونة'?'كراتين':name)
+}
+const quantityLabel=(n,unit)=>esc(quantityText(qty(n),unit))
+const amount=n=>Math.round(Number(n)*100)
+const short=id=>id.slice(0,8).toUpperCase()
+const time=t=>new Date(t).toLocaleTimeString('ar-EG-u-nu-latn',{hour:'2-digit',minute:'2-digit'})
+const today=()=>new Date().toLocaleDateString('ar-EG-u-nu-latn',{weekday:'long',day:'numeric',month:'long',year:'numeric'})
+const daysAgo=n=>{const d=new Date();d.setDate(d.getDate()-n);return day(d)}
+function inPeriod(list,range){
+ const from=daysAgo(range-1),to=daysAgo(0)
+ return list.filter(r=>r.date>=from&&r.date<=to)
+}
+const btn=(a,title,ico='',cls='btn',key='')=>`<button type="button" class="${cls}" data-a="${a}" data-id="${esc(key)}">${ico?icon(ico,18):''}${title}</button>`
+const ib=(a,ico,title,id='')=>`<button type="button" title="${title}" aria-label="${title}" class="ib" data-a="${a}" data-id="${esc(id)}">${icon(ico,18)}</button>`
+const empty=t=>`<div class="empty">${icon('package-open',30)}${t}</div>`
+const pill=(t,c='blue')=>`<span class="pill ${c}">${t}</span>`
+const field=(label,name,value='',type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" maxlength="100" ${attrs}></label>`
+const number=(label,name,val=0,step='.01',min='0')=>field(label,name,val,'number',`min="${min}" step="${step}" required`)
+const options=(list,value)=>list.map(([k,t])=>`<option value="${esc(k)}" ${String(k)===String(value)?'selected':''}>${esc(t)}</option>`).join('')
+const table=(heads,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('لا توجد بيانات للعرض')
+const nav={
+ home:['الرئيسية','layout-dashboard'],sale:['المبيعات','shopping-cart'],buy:['المشتريات','shopping-bag'],stock:['المخزون','boxes'],accounts:['الحسابات','wallet'],customers:['العملاء','users'],suppliers:['الموردون','truck'],counts:['الجرد','clipboard-check'],reports:['التقارير','chart-column'],returns:['المرتجعات','rotate-ccw'],shifts:['ورديات الخزنة','banknote'],team:['الموظفون','badge-check'],settings:['الإعدادات','settings'],help:['المساعدة','circle-help']}
+const modules=[
+ ['sale','المبيعات','الكاشير','green'],['buy','المشتريات','فواتير الشراء','orange'],['stock','المخزون','إدارة الأصناف','blue'],['accounts','الحسابات','الأرباح والمصروفات','purple'],
+ ['customers','العملاء','حسابات العملاء','sky'],['suppliers','الموردون','حسابات الموردين','gold'],['counts','الجرد','مطابقة المخزون','teal'],['reports','التقارير','اليومية والشهرية','red']]
+const types={waste:'تالف وهالك',refund:'مرتجع',sale:'بيع',buy:'شراء',count:'جرد',payment:'سداد',expense:'مصروف'}
+const demo=db.mode==='demo'
+let session=null
+const operator=()=>m.staff.get(session?.actor)
+const admin=()=>!m.staff.size||isAdmin(operator())
+const has=k=>admin()||can(operator(),k)
+const mayReturn=r=>!!r&&has(r.type==='sale'?'saleReturn':'buyReturn')
+function mayRead(r){
+ if(!r||locked())return false
+ if(has('reports')&&(has('accounts')||(r.kind||r.type)==='sale'))return true
+ const kind=r.kind||r.type
+ if(['sale','buy'].includes(kind)&&has(kind+'Return'))return true
+ if(r.party&&has(m.people.get(r.party)?.kind==='customer'?'customers':'suppliers'))return true
+ if(r.shift&&has('shifts')&&(has('allShifts')||m.shifts.get(r.shift)?.actor===session.actor))return true
+ if(r.type==='waste')return has('waste')||has('accounts')
+ if(r.type==='count')return has('counts')
+ if(['expense','payment'].includes(r.type)&&has('accounts'))return true
+ return r.actor===session?.actor&&(r.type==='payment'?has(m.people.get(r.party)?.kind==='customer'?'collect':'settle'):has(kind))
+}
+const currentShift=()=>m.active.get(db.state.device)
+const ownShift=()=>currentShift()?.actor===session?.actor&&currentShift()
+const allowed=k=>k==='help'||has(k)||k==='returns'&&(has('saleReturn')||has('buyReturn'))||k==='accounts'&&has('expense')
+function startView(){
+ if(admin())return 'home'
+ if(has('sale'))return ownShift()?'sale':'shifts'
+ return Object.keys(nav).find(allowed)||'help'
+}
+const locked=()=>db.state.revoked||m.staff.size&&(!operator()?.active||operator().auth.pub!==session?.pub||operator().id!==session?.revision)
+const labelOf=r=>r.type==='waste'?r.kind:r.type==='refund'?(r.kind==='sale'?'مرتجع بيع':'مرتجع شراء'):types[r.type]
+let m,view='home',range=1,query='',category='',filter='',reportStart=daysAgo(29),reportEnd=daysAgo(0)
+const cartonMode={sale:false,buy:false}
+const carts={sale:[],buy:[]},parties={sale:'',buy:''}
+const desks={}
+function deskKey(k){
+ return ['baqala','drafts',db.mode,db.state.device,session?.actor||'owner',k].join(':')
+}
+const freshDraft=()=>({id:uid(),lines:[],party:'',wholesale:false,carton:false})
+function setDraft(k,d){
+ carts[k]=d.lines
+ parties[k]=d.party
+ cartonMode[k]=d.carton
+ desks[k].active=d
+}
+function loadDesk(k){
+ const key=deskKey(k)
+ const raw=localStorage.getItem(key)
+ if(desks[k]?.key===key&&desks[k].raw===raw&&!m.invoices.has(desks[k].active.id))return
+ const {active,held}=raw?JSON.parse(raw):{active:freshDraft(),held:[]}
+ desks[k]={key,raw,held:held.filter(d=>!m.invoices.has(d.id))}
+ setDraft(k,m.invoices.has(active.id)?freshDraft():active)
+}
+function saveDesk(){
+ const d=desks[view]
+ if(!d||d.key!==deskKey(view))return
+ if(d.raw!==localStorage.getItem(d.key)){
+   loadDesk(view)
+   render()
+   throw Error('الفاتورة اتعدلت في نافذة أخرى. راجعها قبل المتابعة')
+ }
+ Object.assign(d.active,{party:parties[view],carton:cartonMode[view],lines:cart()})
+ const raw=JSON.stringify({held:d.held,active:d.active})
+ try{localStorage.setItem(d.key,raw);d.raw=raw}
+ catch{throw Error('تعذر حفظ المسودة. راجع مساحة المتصفح قبل مغادرة الفاتورة')}
+}
+const isWholesale=()=>isSale()&&desks.sale.active.wholesale
+function changeTier(wholesale){
+ if(!isSale()||isWholesale()===wholesale)return
+ const lines=cart().map(l=>invoiceLine(m.goods.get(l.key),!!l.packSize,true,l.qty,wholesale))
+ if(lines.length&&!confirm('تطبيق الأسعار الجديدة على كل الأصناف وإلغاء أي تعديل يدوي للسعر؟'))return
+ desks.sale.active.wholesale=wholesale
+ carts.sale=lines
+ saveDesk();render()
+}
+function holdCart(){
+ if(!cart().length)throw Error('أضف صنفًا أولًا')
+ const desk=desks[view]
+ saveDesk()
+ desk.held.unshift({...desk.active,time:Date.now()})
+ setDraft(view,freshDraft())
+ saveDesk();query='';category='';render();toast('تم تعليق الفاتورة على هذا الجهاز')
+}
+function heldList(){
+ const rows=desks[view].held.map(d=>`<div class="savedDraft"><div><strong>${personName({party:d.party,type:view})} · ${cash(total(d.lines))}</strong>
+ <small>${day(d.time)} · ${time(d.time)} ${isSale()?(d.wholesale?'· جملة':'· قطاعي'):''}</small>
+ <small>${d.lines.map(l=>esc(l.name)+' × '+invoiceQty(l)).join('، ')}</small></div>
+ <div class="tools">${btn('resume','استكمال','','btn primary',d.id)}${ib('discard','trash-2','حذف الفاتورة المعلقة',d.id)}</div></div>`)
+ dialog('الفواتير المعلّقة',`<p class="hint">الفواتير المحفوظة لهذا الحساب على هذا الجهاز. لا تحجز رصيدًا في المخزون.</p>`+(rows.join('')||empty('لا توجد فواتير معلّقة')))
+}
+function openDraft(id,remove){
+ const desk=desks[view],i=desk.held.findIndex(x=>x.id===id)
+ if(i<0)return
+ if(remove&&!confirm('حذف الفاتورة المعلقة؟'))return
+ if(!remove&&cart().length&&!confirm('تعليق الفاتورة الحالية واستكمال الفاتورة المختارة؟'))return
+ saveDesk()
+ const [draft]=desk.held.splice(i,1)
+ if(!remove){
+   if(cart().length)desk.held.unshift({...desk.active,time:Date.now()})
+   setDraft(view,draft)
+   query='';category=''
+ }
+ saveDesk()
+ modal.close();render()
+ if(remove)heldList()
+}
+const cart=()=>carts[view]
+const isSale=()=>view==='sale'
+const isPos=()=>['sale','buy'].includes(view)
+const kind=()=>view==='suppliers'||view==='buy'?'supplier':'customer'
+const personName=r=>esc(m.people.get(r.party)?.name||((r.kind||r.type)==='sale'?'عميل نقدي':(r.kind||r.type)==='buy'?'شراء نقدي':r.name||m.goods.get(r.key)?.name||'—'))
+let toastTimer
+function toast(msg){
+  $('#toast').textContent=msg
+  $('#toast').classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500)
+}
+function dialog(title,body,form='',save='حفظ'){
+  modal.innerHTML=`<div class="dialogHead"><h2>${title}</h2>${ib('close','x','إغلاق')}</div>${form?`<form data-form="${form}">${body}<div class="actions">${btn('close','إلغاء','','btn ghost')}<button class="btn primary">${icon('check',17)}${save}</button></div></form>`:body}`
+  if(!modal.open)modal.showModal()
+}
+function navItem(k){
+  const [name,i]=nav[k]
+  const t=k==='accounts'&&!has('accounts')?'المصروفات':name
+  return btn('go',t+(k==='stock'&&m.low.length?`<em>${m.low.length}</em>`:''),i,'nav '+(view===k?'active':''),k)
+}
+function syncStatus(){
+  const target=$('#connection')
+  if(!target)return
+  const linked=db.state.config
+  const needsReview=reviewCount()
+  const [label,symbol]=!linked?['وضع محلي','database']:db.status==='offline'?['بانتظار الاتصال','cloud-off']:db.status==='online'?['متصل بالخادم','cloud-check']:['جاري المزامنة','refresh-cw']
+  target.innerHTML=`${icon(symbol,21)}<div><strong>${label}</strong><small>${linked?(db.pending()?db.pending()+' حركة معلّقة':needsReview?'تم إرسال المقبول · '+needsReview+' للمراجعة':'تم إرسال كل الحركات'):'البيانات على هذا الجهاز'}</small></div>${icon('chevron-left',14)}`
+}
+function layout(){
+  $('#side').innerHTML=`<div class="brand"><img src="/mark.svg" alt=""><div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div></div>
+    <nav>${Object.keys(nav).filter(k=>!['settings','help'].includes(k)&&allowed(k)).map(navItem).join('')}<hr>${admin()?navItem('settings'):''}${navItem('help')}</nav>
+    <button id="connection" data-a="${admin()?'go':'sync'}" data-id="settings"></button>`
+  $('#bar').innerHTML=`<button data-a="menu" class="ib hamburger" aria-label="القائمة">${icon('menu')}</button>
+  ${!admin()?'':`<button class="searchbar" data-a="search">${icon('search',19)}<span>بحث عن صنف أو فاتورة...</span><kbd dir="ltr">Ctrl K</kbd></button>`}
+  <div class="spacer"></div>
+  ${has('shifts')&&currentShift()?btn('go','وردية مفتوحة','banknote','demo shiftFlag','shifts'):''}
+  ${demo&&admin()?btn('live','وضع تجريبي','monitor','demo'):''}
+  ${!has('stock')?'':`<button class="bell ib" data-a="low" aria-label="تنبيهات المخزون">${icon('bell',22)}${m.low.length||expiring().length?'<i></i>':''}</button>
+  `}
+  ${operator()?ib('logout','log-out','تسجيل الخروج'):''}
+  <button class="user" data-a="${operator()?'profile':'go'}" data-id="settings"><span class="avatar">${esc((operator()?.name||m.shop.owner)[0])}</span><div><strong>${esc(operator()?.name||m.shop.owner)}</strong><small>${operator()?jobName(operator()):'مدير المتجر'}</small></div>${icon('chevron-down',16)}</button>`
+  syncStatus()
+  document.title=m.shop.name+' | '+nav[view][0]
+}
+function heading(title,sub,actions=''){
+  return `<div class="heading"><div><h1>${title}</h1><div class="sub">${sub}</div></div><div class="tools">${actions}</div></div>`
+}
+function period(){
+  return `<label class="period">${icon('calendar-days',17)}<select id="range" aria-label="الفترة">${options([[1,'اليوم'],[7,'آخر ٧ أيام'],[30,'آخر ٣٠ يومًا']],range)}</select>${icon('chevron-down',14)}</label>`
+}
+function chart(key){
+  const vals=Array.from({length:10},(_,i)=>{
+    const date=daysAgo(9-i)
+    return stats(m.journal.filter(r=>r.date===date))[key]/100
+  })
+  const min=Math.min(...vals),max=Math.max(...vals)
+  const pts=vals.map((v,i)=>[i*10,31-(max===min?0:25*(v-min)/(max-min))])
+  let d='M'+pts[0].join(' ')
+  pts.slice(1).forEach(([x,y],i)=>{d+=' C'+(x-5)+' '+pts[i][1]+','+(x-5)+' '+y+','+x+' '+y})
+  return `<svg class="chart" viewBox="0 0 90 38" aria-label="آخر عشرة أيام"><defs><linearGradient id="g${key}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".24"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="${d}V38H0Z" fill="url(#g${key})"/><path d="${d}" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>`
+}
+function metrics(rows,home=false){
+ const sums=stats(rows)
+ return `<div class="grid metrics">${[['sale','صافي المبيعات','shopping-cart','green'],['buy','صافي المشتريات','shopping-bag','blue'],['profit','صافي الربح','trending-up','purple'],home?['stock','عدد الأصناف','package','orange']:['expense','المصروفات','wallet','orange']].map(([key,title,i,c])=>`
+ <div class="card metric ${c}"><div class="metricTop"><span class="badge">${icon(i,21)}</span>${title}</div>
+ <div class="metricRow"><b>${key==='stock'?m.products.length:cash(sums[key])}</b>${home&&key!=='stock'?chart(key):''}</div>
+ ${home&&key==='stock'?`<button class="warning" data-a="low">${m.low.length?icon('triangle-alert',14)+' '+'نواقص المخزون · '+m.low.length:'المخزون كافٍ'}</button>`:''}</div>`).join('')}</div>`
+}
+function panel(title,action,content,cls=''){
+  return `<section class="card ${cls}"><div class="panelHead"><h2>${title}</h2>${action}</div>${content}</section>`
+}
+function home(){
+  const rows=inPeriod(m.journal,range)
+  return heading('لوحة التحكم',icon('calendar-days',16)+today(),period()+btn('go','فاتورة بيع جديدة','plus','btn primary','sale'))+
+  metrics(rows,true)+expiryAlert()+`<div class="sectionTitle"><h2>الوصول السريع</h2></div>
+  <div class="grid quick">${modules.map(([key,title,sub,color])=>`<button data-a="go" data-id="${key}" class="module ${color}">
+  <div><strong>${title}</strong><small>${sub}</small><span>${icon('arrow-left',16)}</span></div>${art(key)}</button>`).join('')}</div>
+  <div class="below">${panel('أحدث الفواتير',btn('go','عرض الكل','','link','reports'),invoiceTable(rows.filter(r=>r.lines).slice(0,5),true))}
+  ${panel('تنبيهات المخزون '+pill(m.low.length,'red'),btn('low','عرض الكل','','link'),lowList(m.low.slice(0,4)))}</div>`
+}
+function lowList(list){
+ return list.map(p=>`<button class="lowRow" data-a="edit" data-id="${esc(p.key)}"><span class="badge orange">${icon('package',18)}</span><strong>${esc(p.name)}</strong>${pill(quantityLabel(p.stock,p.unit),p.stock<=0?'red':'orange')}</button>`).join('')||empty('لا توجد نواقص بالمخزون')
+}
+function invoiceTable(rows,compact=false){
+ return table(['الرقم','النوع','البيان',compact?'الوقت':'التاريخ','الإجمالي',...(compact?[]:['آجل / تسوية','الموظف',''])],rows.map(r=>[
+ btn('receipt','#'+esc(short(r.id)),'','link',r.id),pill(labelOf(r),r.type==='sale'?'green':r.type==='buy'?'blue':r.type==='refund'?'red':'purple'),personName(r),compact?time(r.time):r.date,r.type==='count'?qty(r.after-r.before):cash(r.type==='refund'?-r.sum:r.sum),...(compact?[]:[r.lines?cash((r.type==='refund'?-1:1)*(r.sum-r.paid)):'—',esc(r.operator),ib('receipt','eye','التفاصيل',r.id)])]))
+}
+const scanView=()=>isPos()||view==='stock'||view==='counts'
+function finder(ph='بحث بالاسم أو الباركود'){
+ return `<div class="finder">${icon('search',18)}<input id="query" placeholder="${ph}" value="${esc(query)}" autocomplete="off"></div>${scanView()?btn('scan','مسح باركود','scan-barcode','btn scanBtn'):''}`
+}
+const found=p=>(p.name+' '+(p.code||p.phone||'')+' '+(p.packCode||'')).toLowerCase().includes(query.trim().toLowerCase())
+const goods=()=>m.products.filter(p=>found(p)&&(!category||p.category===category))
+function lotBadge(date){
+ if(!date)return ''
+ const expired=date<daysAgo(0),soon=date<=daysAgo(-30)
+ return pill((expired?'منتهي · ':soon?'ينتهي قريبًا · ':'')+esc(date),expired?'red':soon?'orange':'green')
+}
+function batches(p){
+ const map=new Map()
+ for(const l of p.lots)map.set(l.expiry,(map.get(l.expiry)||0)+l.qty)
+ return [...map]
+}
+function expiring(){
+ const end=daysAgo(-30)
+ return m.products.filter(p=>p.lots[0]?.expiry&&p.lots[0].expiry<=end)
+}
+function expiryAlert(){
+ const items=expiring()
+ if(!items.length)return ''
+ const n=items.filter(p=>p.lots[0].expiry<daysAgo(0)).length
+ return `<div class="notice alert expiryAlert">${icon('triangle-alert')}<strong>الصلاحية · ${n} منتهي · ${items.length-n} ينتهي خلال ٣٠ يومًا</strong>${btn('expiry','عرض الدفعات','','link')}</div>`
+}
+function showExpiry(key){
+ const rows=[]
+ for(const p of key?[m.goods.get(key)]:m.products){
+   for(const [date,n] of batches(p)){
+     if(!key&&(!date||date>daysAgo(-30)))continue
+     rows.push({p,date,n})
+   }
+ }
+ rows.sort((a,b)=>a.date.localeCompare(b.date))
+ dialog('دفعات المخزون',`<p>تُصرف الأقرب انتهاءً أولًا، ثم الدفعات بدون تاريخ. التنبيه لا يمنع البيع.</p>`+
+ table(['الصنف','الصلاحية','الرصيد',''],rows.map(({p,date,n})=>[esc(p.name),lotBadge(date)||'بدون تاريخ',quantityLabel(n,p.unit),has('waste')?btn('waste','تالف / هالك','','link',p.key):''])))
+}
+function wasteForm(p){
+ if(!p?.lots.length)throw Error('لا يوجد رصيد لهذا الصنف')
+ const lots=batches(p).map(([date,n])=>[date,(date||'بدون تاريخ')+' · '+quantityText(qty(n),p.unit)])
+ dialog('تسجيل تالف أو هالك',`<div class="stack"><strong>${esc(p.name)}</strong><input type="hidden" name="id" value="${esc(p.key)}">
+ <label>الدفعة وتاريخ الانتهاء<select name="expiry">${options(lots)}</select></label>
+ <div class="fields"><label>النوع<select name="kind"><option>تالف</option><option>هالك</option></select></label>
+ <label>الوحدة<select name="unit">${options([[1,unitName(p.unit)],...(p.packSize?[[p.packSize,'كرتونة × '+p.packSize]]:[])])}</select></label>
+ ${number('الكمية','qty','',fractional(p.unit)?'.001':1,fractional(p.unit)?'.001':1)}
+ ${field('السبب','reason','','text','required placeholder="مثال، تلف العبوة"')}</div>
+ <p class="hint">تُخصم الكمية من الدفعة والتكلفة من صافي الربح، دون حركة نقدية.</p></div>`,'waste','تأكيد الخصم')
+}
+function stockTable(){
+ const count=view==='counts',cost=has('buy')||has('product')
+ const headers=count?['الحد الأدنى','']:[...(cost?['التكلفة']:[]),'قطاعي / جملة','الصلاحية','']
+ const list=goods().filter(p=>filter!=='low'||p.stock<=p.min)
+ const exact=query.trim()?byBarcode(query.trim(),list):[]
+ return table(['الصنف','الباركود','القسم','الرصيد',...headers],(exact.length?exact:list).map(p=>[
+  esc(p.name)+(p.packSize?`<small class="stockPack">الكرتونة = ${packLabel(p)}</small>`:''),
+  (esc(p.code)||'—')+(p.packCode?`<small class="stockPack">${esc(p.packCode)} · كرتونة</small>`:''),
+  esc(p.category),pill(quantityLabel(p.stock,p.unit),p.stock<=p.min?'red':'green')+stockBreakdown(p),
+  ...(count?[qty(p.min),btn('count','تسوية','clipboard-check','link',p.key)]:[...(cost?[cash(p.cost)]:[]),cash(p.price)+(p.wholesale!=null?`<small class="stockPack">جملة ${cash(p.wholesale)}</small>`:''),p.lots.length?btn('expiry',lotBadge(p.lots[0].expiry)||'عرض الدفعات','','link',p.key):'—',(has('product')?ib('edit','pencil','تعديل',p.key):'')+(has('waste')&&p.stock>0?btn('waste','تالف / هالك','','link danger',p.key):'')])
+ ]))
+}
+function stock(){
+ const count=view==='counts'
+ return heading(count?'جرد المخزون':'المخزون والأصناف',count?'سجّل الكمية الفعلية لمطابقة رصيد كل صنف':m.products.length+' صنف في المتجر',count||!has('product')?'':btn('edit','إضافة صنف','plus','btn primary'))+
+ (count?'':expiryAlert())+`<div class="card"><div class="pad tools">${finder()}<select id="filter">${options([['','كل الأصناف'],['low','مخزون منخفض']],filter)}</select></div><div id="results">${stockTable()}</div></div>`+
+ (count?panel('آخر التسويات','',invoiceTable(m.journal.filter(r=>r.type==='count').slice(0,10))):'')
+}
+function peopleTable(){
+ return table(['الاسم','الهاتف','الرصيد المستحق',''],m.parties.filter(p=>p.kind===kind()&&found(p)).map(p=>[btn('statement',esc(p.name),'','link',p.key),esc(p.phone)||'—',p.advance?pill('رصيد مقدم '+cash(p.advance),'orange'):cash(p.balance),ib('party','pencil','تعديل',p.key)+(p.balance>0&&has(p.kind==='customer'?'collect':'settle')?btn('pay','سداد','','link',p.key):'')]))
+}
+function people(){
+ return heading(nav[view][0],'اضغط على الاسم لعرض كشف الحساب',btn('party',kind()==='customer'?'إضافة عميل':'إضافة مورد','plus','btn primary'))+`<div class="card"><div class="pad">${finder('بحث بالاسم أو الهاتف')}</div><div id="results">${peopleTable()}</div></div>`
+}
+let reportPage=0,printingReport=false
+function reports(){
+ const rows=m.journal.filter(r=>r.date>=reportStart&&r.date<=reportEnd&&(has('accounts')||(r.kind||r.type)==='sale'))
+  const summary=has('accounts')?metrics(rows):`<div class="notice">صافي المبيعات ${cash(stats(rows).sale)}</div>`
+ const filtered=rows.filter(r=>!filter||r.type===filter)
+  const pageCount=Math.max(1,Math.ceil(filtered.length/100))
+  reportPage=Math.min(reportPage,pageCount-1)
+  const pages=pageCount<2?'':`<div class="tools pad">${reportPage?btn('page','الأحدث','','btn ghost',reportPage-1):''} صفحة ${reportPage+1} من ${pageCount} · ${filtered.length} حركة ${reportPage+1<pageCount?btn('page','الأقدم','','btn ghost',reportPage+1):''}</div>`
+  return heading('التقارير','حسب تاريخ تسجيل الحركة',btn('print','طباعة','printer','btn ghost'))+`<div class="tools dates">${field('من','from',reportStart,'date')}${field('إلى','to',reportEnd,'date')}</div>`+summary+panel('سجل الحركات',`<select id="filter">${options([['','كل الحركات'],...Object.entries(types).filter(([k])=>has('accounts')||['sale','refund'].includes(k))],filter)}</select>`,invoiceTable(printingReport?filtered:filtered.slice(reportPage*100,reportPage*100+100))+(printingReport?'':pages))
+}
+function accounts(){
+ const rows=inPeriod(m.journal,range)
+ const expenseBtn=has('expense')?btn('expense','تسجيل مصروف','plus','btn primary'):''
+ if(!has('accounts'))return heading('المصروفات','مصروفات سجلتها بهذا الحساب',period()+expenseBtn)+panel('مصروفاتي','',invoiceTable(rows.filter(r=>r.type==='expense'&&r.actor===session.actor)))
+ const balance=(k,sign=1)=>m.parties.filter(p=>p.kind===k).reduce((n,p)=>n+(sign===1?p.balance:p.advance),0)
+  const waste=rows.filter(r=>r.type==='waste')
+ return heading('الحسابات والأرباح','صافي الربح = المبيعات − تكلفة البضاعة المباعة − المصروفات − التالف والهالك',period()+expenseBtn)+metrics(rows)+
+ `<div class="tools pad card">مستحقات على العملاء <b>${cash(balance('customer'))}</b> مستحقات للموردين <b>${cash(balance('supplier'))}</b>
+  أرصدة دائنة للعملاء <b>${cash(balance('customer',-1))}</b> دفعات مقدمة للموردين <b>${cash(balance('supplier',-1))}</b>
+  تكلفة التالف والهالك <b>${cash(waste.reduce((n,r)=>n+r.sum,0))}</b></div>`+
+ panel('المصروفات والسداد','',invoiceTable(rows.filter(r=>['payment','expense'].includes(r.type))))
+}
+function packLabel(p){
+ return esc(quantityText(p.packSize,p.baseUnit||p.unit))
+}
+function stockBreakdown(p){
+ if(!p.packSize||p.stock<0)return ''
+ const size=p.packSize*1000
+ const cartons=Math.floor(p.stock/size),remaining=p.stock%size
+ if(!cartons)return ''
+ return `<small class="stockPack">${quantityText(cartons,'كرتونة')}${remaining?' + '+quantityLabel(remaining,p.unit):''}</small>`
+}
+function unitSwitcher(){
+ return `<div class="unitTabs" role="group" aria-label="إضافة الأصناف">
+ ${[false,true].map(pack=>`<button type="button" aria-pressed="${pack===cartonMode[view]}" data-a="mode" data-id="${pack?'carton':'single'}">${icon(pack?'boxes':'package',17)} ${pack?'بالكرتونة':'بالقطعة'}</button>`).join('')}</div>`
+}
+function productList(){
+ const pack=cartonMode[view]
+ return goods().map(p=>{
+  const ready=!pack||!!p.packSize
+  const units=pack&&ready?Math.floor(p.stock/(p.packSize*1000)):qty(p.stock)
+  const info=pack&&ready?quantityText(units,'كرتونة')+' · '+packLabel(p):quantityLabel(p.stock,p.unit)
+  const price=ready?unitPrice(p,pack,isSale(),isWholesale()):null
+  const disabled=ready?isSale()&&(units<=0||price==null):!has('product')
+  return `<button class="pick ${pack?'byPack':''}" data-a="${ready?'add':'setupPack'}" data-id="${esc(p.key)}" ${disabled?'disabled':''}>
+  <span>${esc(p.category)} ${icon(pack?'boxes':'circle-plus',18)}</span><b>${esc(p.name)}</b>
+  ${ready?`<strong>${price==null?'الجملة غير محددة':cash(price)}</strong><small>المتاح ${info}</small>`:`<small>${!has('product')?'لم يُحدّد حجم الكرتونة':'تحديد حجم الكرتونة'}</small>`}</button>`
+ }).join('')||empty('لا توجد أصناف مطابقة')
+}
+function basketLine(l,i){
+ const p=m.goods.get(l.key)
+ if(!p)return `<div class="line">${esc(l.name)} · صنف غير متاح ${ib('remove','trash-2','حذف',i)}</div>`
+ const pack=!!l.packSize
+ const selector=p.packSize||pack?`<select class="lineUnit" data-unit="${i}" aria-label="وحدة ${esc(l.name)}">${options([['single',unitName(p.unit)],['carton','كرتونة × '+(l.packSize||p.packSize)]],pack?'carton':'single')}</select>`:pill(esc(unitName(l.unit)))
+ return `<div class="line"><div><strong>${esc(l.name)}</strong>${selector}${ib('remove','trash-2','حذف',i)}</div>
+ <div><div class="stepper">${ib('inc','plus','زيادة',i)}<input aria-label="الكمية" type="number" min="${pack||!fractional(l.unit)?1:'.001'}" step="${pack||!fractional(l.unit)?1:'.001'}" data-qty="${i}" value="${qty(l.qty)}">${ib('dec','minus','تقليل',i)}</div> ×
+ <input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"><b>${cash(lineTotal(l.price,l.qty))}</b></div>
+ ${isSale()?saleWarning(p,l):`<label class="lineExpiry">انتهاء الصلاحية<input type="date" data-expiry="${i}" value="${esc(l.expiry)}"></label>`}
+  ${pack?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit)}</small>`:''}</div>`
+}
+function saleWarning(p,l){
+ const date=p.lots[0]?.expiry
+ const old=l.priceRev&&p.id!==l.priceRev&&l.price!==unitPrice(p,!!l.packSize,true,l.wholesale)
+ return (date&&date<=daysAgo(-30)?lotBadge(date):'')+(old?pill('السعر تغيّر · راجع قبل البيع','orange'):'')
+}
+function basket(){
+ const sale=isSale(),items=cart()
+ return `<div class="panelHead"><h2>${sale?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${items.length?btn('clear','إفراغ','trash-2','link danger'):''}</div>
+ <div class="draftTools">
+  ${sale?`<div class="unitTabs tier" role="group" aria-label="نوع السعر"><button type="button" data-a="tier" data-id="retail" aria-pressed="${!isWholesale()}">قطاعي</button><button type="button" data-a="tier" data-id="wholesale" aria-pressed="${isWholesale()}">جملة</button></div>`:''}
+  ${items.length?btn('hold','تعليق','','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
+  <div class="pad tools"><select id="partySelect">${options([['',sale?'عميل نقدي':'شراء نقدي'],...m.parties.filter(p=>p.kind===kind()).map(p=>[p.key,p.name])],parties[view])}</select>${!has(sale?'customers':'suppliers')?'':ib('party','plus',sale?'إضافة عميل':'إضافة مورد')}</div>
+ <div class="lines">${items.map(basketLine).join('')||empty('اختر صنفًا لبدء الفاتورة')}</div>
+ <div class="checkout"><div><strong>الإجمالي</strong><b>${cash(total(items))}</b></div>
+ <button class="btn primary" data-a="checkout" ${items.length?'':'disabled'}>${icon('circle-check')}${sale?'إتمام البيع':'إتمام الشراء'}</button></div>`
+}
+function pos(){
+ const cats=[...new Set(m.products.map(p=>p.category))]
+ return heading(isSale()?'كاشير المبيعات':'تسجيل المشتريات','امسح الباركود أو اختر صنفًا من القائمة',has('product')?btn('edit','إضافة صنف','plus','btn ghost'):has('shifts')?btn('go','ورديتي','banknote','btn ghost','shifts'):'')+
+ `<div class="pos"><div><div class="tools posTools">${finder()}${unitSwitcher()}</div><div class="cats">${['',...cats].map(c=>btn('category',esc(c)||'الكل','','chip '+(c===category?'selected':''),c)).join('')}</div>
+ <div id="results" class="picks">${productList()}</div></div><div class="card basket" id="basket">${basket()}</div></div>`
+}
+function assertAvailable(lines){
+ if(isSale()&&!fitsStock(m.goods,lines))throw Error('إجمالي القطع والكراتين أكبر من المخزون المتاح')
+}
+function setQuantity(i,n){
+ const line=cart()[i]
+ if(!Number.isSafeInteger(n)||n<=0||!validQty(line.unit,n))throw Error('أدخل كمية صحيحة')
+ assertAvailable(cart().map((l,j)=>i===j?{...l,qty:n}:l))
+ line.qty=n
+}
+function addItem(key,pack=cartonMode[view]){
+ const p=m.goods.get(key)
+ const i=cart().findIndex(l=>l.key===key&&!!l.packSize===pack)
+ if(i!==-1)setQuantity(i,cart()[i].qty+1000)
+ else{
+  if(isSale()&&p.stock<=0)throw Error('نفد المخزون')
+  const line=invoiceLine(p,pack,isSale(),isSale()&&!pack?Math.min(1000,p.stock):1000,isWholesale())
+  assertAvailable([...cart(),line])
+  cart().push(line)
+ }
+ saveDesk();$('#basket').innerHTML=basket()
+}
+function switchLine(i,pack){
+ const old=cart()[i]
+ if(pack&&old.qty%1000)throw Error('أدخل عددًا صحيحًا من الكراتين')
+ const next=invoiceLine(m.goods.get(old.key),pack,isSale(),old.qty,isWholesale())
+ if(!isSale())next.expiry=old.expiry
+ assertAvailable(cart().map((l,j)=>j===i?next:l))
+ const other=cart().find(l=>l!==old&&l.key===old.key&&!!l.packSize===pack)
+ if(other){
+  if(other.price!==next.price)throw Error('السطر الآخر له سعر مخصص. عدّل الكمية فيه مباشرة.')
+  other.qty+=next.qty
+  cart().splice(i,1)
+ }else cart()[i]=next
+}
+const byBarcode=(code,list=m.products)=>list.filter(p=>p.code===code||p.packCode===code)
+function clearScan(){
+ query=''
+ const input=$('#query')
+ input.value=''
+ $('#results').innerHTML=isPos()?productList():stockTable()
+}
+function scanToBasket(p,pack){
+ addItem(p.key,pack)
+ toast('تمت إضافة '+p.name+' · '+(pack?'كرتونة':unitName(p.unit)))
+}
+function receiveBarcode(raw,fromSearch=false){
+ const code=raw.trim()
+ if(!code||locked()||!scanView()||!has(view))return
+ const matches=byBarcode(code)
+ if(matches.length>1)throw Error('الباركود مكرر بعد المزامنة. راجع الأصناف في المخزون.')
+ let p=matches[0]
+ if(!p&&fromSearch&&!/\d/.test(code)){
+   const names=goods().filter(p=>p.name.toLowerCase().includes(code.toLowerCase()))
+   if(names.length){
+     if(names.length===1&&isPos())p=names[0]
+     else return
+   }
+ }
+ if(!p){
+   if(fromSearch&&/[\u0621-\u064a]/.test(code))throw Error('لم يتم العثور على صنف مطابق')
+   if(code.length>100)throw Error('الباركود أطول من ١٠٠ حرف')
+   if(!has('product'))throw Error('الباركود غير مسجّل. اطلب من المسؤول إضافة الصنف.')
+   clearScan()
+   editProduct('',false,code)
+   return
+ }
+ if(isPos()){
+   const pack=matches.length&&p.packCode?p.packCode===code:cartonMode[view]
+   scanToBasket(p,pack)
+   clearScan()
+ }else{
+   filter=''
+   query=code
+   $('#filter').value=''
+   $('#query').value=query
+   $('#results').innerHTML=stockTable()
+   toast('تم العثور على '+p.name)
+ }
+}
+async function openScanner(fieldName){
+ if($('#scanner'))return
+ const field=fieldName&&modal.querySelector('[data-form="product"]')?.elements[fieldName]
+ const code=await scanBarcode()
+ if(!code||locked())return
+ if(fieldName){
+   if(!modal.open||!field?.isConnected||!has('product'))return
+   field.value=code
+   field.dispatchEvent(new Event('input',{bubbles:true}))
+   field.select()
+ }else if(!modal.open)receiveBarcode(code)
+}
+function barcodeField(title,name,value){
+ return `<div class="barcodeField"><label for="field-${name}">${title}</label><div class="scanEntry">
+ <input id="field-${name}" name="${name}" dir="ltr" maxlength="100" autocomplete="off" value="${esc(value)}">
+ ${ib('scan','scan-barcode','مسح '+title,name)}</div></div>`
+}
+function editProduct(id,focusPack=false,scanned=''){
+ const p=m.goods.get(id)||{code:scanned}
+ const addAfter=scanned&&isPos()
+ const note=!addAfter?'':`<p class="scanNote">${icon('info',16)} ${isSale()?'أدخل الرصيد المتاح لإضافة الصنف للفاتورة بعد الحفظ.':'سيُضاف الصنف للفاتورة بعد الحفظ. اترك رصيد أول المدة صفرًا لو دي أول بضاعة.'}${cartonMode[view]?' حدّد عدد القطع لإضافته بالكرتونة.':''}</p>`
+ const unitNote=id&&!hasUnitName(p.unit)?`<p class="scanNote">الوحدة القديمة «${esc(p.unit)}» رقم. تظهر مؤقتًا كقطعة. راجع اسم الوحدة قبل الحفظ، فالكمية لن تتغيّر.</p>`:''
+ dialog(id?'تعديل الصنف':'إضافة صنف',`${note}${unitNote}<input type="hidden" name="id" value="${esc(id)}"><div class="fields">
+ ${field('اسم الصنف','name',p.name,'text','required autofocus')+barcodeField('الباركود الأساسي','code',p.code)}
+ ${field('القسم','category',p.category||'بقالة','text','required list="categories"')}<datalist id="categories">${[...new Set(m.products.map(p=>p.category))].map(c=>`<option>${esc(c)}</option>`).join('')}</datalist>
+ ${field('وحدة المخزون','unit',unitName(p.unit),'text',`required list="units" ${p.stock&&hasUnitName(p.unit)?'readonly':''}`)}<datalist id="units"><option>قطعة</option><option>كجم</option><option>لتر</option><option>علبة</option></datalist>
+ ${number('تكلفة الوحدة','cost',(p.cost||0)/100)+number('سعر القطاعي للوحدة','price',(p.price||0)/100)}
+ ${field('سعر الجملة للوحدة','wholesale',p.wholesale!=null?p.wholesale/100:'','number','min="0" step=".01" placeholder="اختياري"')}
+ ${field('انتهاء صلاحية رصيد البداية','expiry',p.expiry,'date')}
+ ${id?'':number('رصيد أول المدة بالوحدة','open',0,'.001')}${number('حد التنبيه بالوحدة','min',qty(p.min??5000),'.001')}</div>
+ <fieldset class="packFields"><legend>${icon('boxes',18)} البيع والشراء بالكرتونة</legend>
+ <small class="hint">حدّد عدد القطع لتفعيل الكرتونة. تُحسب التكلفة والقطاعي تلقائيًا لو تركتهما فارغين. سجّل كل سعر جملة على حدة.</small>
+ <div class="fields">${field('عدد القطع في الكرتونة','packSize',p.packSize,'number','min="2" max="1000000" step="1" placeholder="مثال 12"')}
+ ${barcodeField('باركود الكرتونة','packCode',p.packCode)}
+ ${field('تكلفة الكرتونة','packCost',p.packCost!=null?p.packCost/100:'','number','min="0" step=".01"')}
+ ${field('سعر جملة الكرتونة','packWholesale',p.packWholesale!=null?p.packWholesale/100:'','number','min="0" step=".01" placeholder="اختياري"')}
+ ${field('سعر قطاعي الكرتونة','packPrice',p.packPrice!=null?p.packPrice/100:'','number','min="0" step=".01"')}</div></fieldset>`,'product')
+ if(addAfter)modal.querySelector('form').dataset.scanned=view
+ updatePackPreview()
+ if(focusPack)modal.querySelector('[name=packSize]').focus()
+}
+function updatePackPreview(){
+ const f=modal.querySelector('form').elements
+ const size=Number(f.packSize.value)
+ for(const [name,unit] of [['packPrice','price'],['packCost','cost']]){
+  f[name].placeholder=size>=2?'تلقائي '+money(amount(f[unit].value)*size):'تلقائي'
+ }
+}
+function packDetails(d){
+ if(!d.packSize){
+  if(d.packWholesale||d.packPrice||d.packCost||d.packCode.trim())throw Error('حدّد عدد القطع في الكرتونة أو امسح بياناتها')
+  return {}
+ }
+ if(d.unit.trim()==='كرتونة')throw Error('اختر القطعة كوحدة للمخزون وسجّل الرصيد بالقطع')
+ if(d.code.trim()&&d.code.trim()===d.packCode.trim())throw Error('باركود الكرتونة يجب أن يختلف عن باركود القطعة')
+ return {packSize:Number(d.packSize),packWholesale:d.packWholesale===''?null:amount(d.packWholesale),packCode:d.packCode.trim(),packPrice:d.packPrice===''?null:amount(d.packPrice),packCost:d.packCost===''?null:amount(d.packCost)}
+}
+function checkout(){
+ saveDesk()
+  assertAvailable(cart())
+ if(!admin()&&isSale()&&!ownShift())return openTill()
+ if(currentShift()&&!ownShift())throw Error('أغلق وردية الموظف السابق من شاشة الورديات')
+ const n=total(cart())
+ dialog(isSale()?'تأكيد البيع':'تأكيد الشراء',`<h3>${personName({party:parties[view],type:view})}</h3>
+ ${isSale()?cart().map(l=>saleWarning(m.goods.get(l.key),l)?`<p>${esc(l.name)} · ${saleWarning(m.goods.get(l.key),l)}</p>`:'').join(''):''}
+  ${cart().some(l=>l.packSize)?table(['الصنف','الكمية','الإجمالي'],cart().map(l=>[esc(l.name),invoiceQty(l),cash(lineTotal(l.price,l.qty))])):''}
+ <div class="total">الإجمالي <b>${cash(n)}</b></div>
+ ${isSale()&&!has('credit')?'<p>دفع نقدي بالكامل</p>':parties[view]?number('المبلغ المدفوع الآن','paid',n/100)+'<p class="hint">يُضاف المتبقي إلى الحساب.</p>':'<p>دفع نقدي بالكامل. لإتمام عملية آجلة اختر حسابًا من الفاتورة.</p>'}`,'invoice','تأكيد وحفظ')
+}
+function invoiceQty(l){
+ return quantityLabel(l.qty,l.packSize?'كرتونة':l.unit)
+}
+function invoiceItems(lines){
+ const cartons=lines.some(l=>l.packSize),units=lines.filter(l=>!l.packSize)
+ const priceTitle=units.every(l=>unitName(l.unit)==='قطعة')?'سعر القطعة':'سعر الوحدة'
+ const amountCell=(n,label)=>n==null?'<td class="unused">—</td>':`<td data-label="${label}"><bdi>${money(n)}</bdi></td>`
+ const rows=lines.map(l=>`<tr>
+   <td>${esc(l.name)}</td>
+   <td data-label="الكمية">${invoiceQty(l)}</td>
+   ${cartons?amountCell(l.packSize?l.price:null,'سعر الكرتونة'):''}
+   ${units.length?amountCell(l.packSize?null:l.price,priceTitle):''}
+   ${amountCell(l.value??lineTotal(l.price,l.qty),'الإجمالي')}
+ </tr>`)
+ return `<table class="invoiceItems"><thead><tr>
+   <th scope="col">الصنف</th><th scope="col">الكمية</th>
+   ${cartons?'<th scope="col">سعر الكرتونة</th>':''}
+   ${units.length?`<th scope="col">${priceTitle}</th>`:''}
+   <th scope="col">الإجمالي</th>
+ </tr></thead><tbody>${rows.join('')}</tbody></table>`
+}
+function invoiceBody(r,title){
+ const sale=(r.kind||r.type)==='sale',refund=r.type==='refund'
+ const status=r.returned?.some(n=>n)?(canReturn(r)?'مرتجع جزئي':'مرتجع بالكامل'):''
+ return `<article class="receipt invoice">
+   <header class="invoiceHead">
+     <strong>${icon('store',26)} ${esc(m.shop.name)}</strong>
+     <h2>${title}</h2>
+   </header>
+   <div class="invoiceMeta">
+     <div>رقم ${refund?'المرتجع':'الفاتورة'} <bdi>${esc(short(r.id))}</bdi></div>
+     <div>التاريخ <bdi>${r.date}</bdi> <bdi>${time(r.time)}</bdi></div>
+     <div>${sale?'العميل':'المورد'} <bdi>${personName(r)}</bdi></div>
+     <div>الموظف <bdi>${esc(r.operator)}</bdi></div>
+   </div>
+   ${refund?`<div class="invoiceReturn">الفاتورة الأصلية ${btn('receipt',esc(short(r.original)),'','link',r.original)} · ${esc(r.reason)}</div>`:''}
+   ${invoiceItems(r.lines)}
+   <footer class="invoiceSummary">
+     <div><span>${refund?'المردود نقدًا':'المدفوع'}</span><strong>${cash(r.paid)}</strong></div>
+     <div><span>${refund?'تسوية الدين':'المتبقي وقت الإصدار'}</span><strong>${cash(r.sum-r.paid)}</strong></div>
+     <div class="invoiceTotal"><span>${refund?'إجمالي المرتجع':'إجمالي الفاتورة'}</span><strong>${cash(r.sum)}</strong></div>
+     ${status?`<div>${status}</div>`:''}
+   </footer>
+ </article>`
+}
+function receipt(id){
+ const r=m.invoices.get(id)||m.journal.find(r=>r.id===id)
+ if(!mayRead(r))throw Error('الحركة غير متاحة')
+ const title=r.type==='sale'?'فاتورة':r.type==='buy'?'فاتورة شراء':r.original?labelOf(r):labelOf(r)+' #'+esc(short(id))
+ const body=r.lines?invoiceBody(r,title):`<div class="receipt"><h2>${esc(m.shop.name)}</h2><p>${r.date} · ${time(r.time)} · ${personName(r)} · ${esc(r.operator)}</p>
+ ${r.type==='waste'?`<p>${esc(r.kind)} · ${quantityLabel(r.qty,r.unit)} · ${esc(r.expiry||'بدون تاريخ')} · ${esc(r.reason)}</p>`:''}
+  ${r.type==='count'?`<p>الرصيد السابق ${qty(r.before)} · الفعلي ${qty(r.after)}</p>`:`<div class="total">الإجمالي <b>${cash(r.sum)}</b></div>`}</div>`
+ dialog(title,body+`<div class="actions">${mayReturn(r)&&canReturn(r)?btn('refund','إرجاع أصناف','rotate-ccw','btn ghost',r.id):''}${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
+ modal.scrollTop=0
+}
+// A dialog is in the browser's top layer. Print from normal document flow
+// so a long invoice can continue on later pages with repeated table headers.
+let printCopy,previousTitle
+window.addEventListener('beforeprint',()=>{
+ if(view==='reports'&&!modal.open&&!locked()){printingReport=true;main.innerHTML=reports();return}
+ const invoice=$('#modal[open] .invoice')
+ if(!invoice||printCopy)return
+ previousTitle=document.title
+ document.title=invoice.querySelector('h2').textContent
+ printCopy=invoice.cloneNode(true)
+ printCopy.id='invoicePrint'
+ document.body.append(printCopy)
+})
+window.addEventListener('afterprint',()=>{
+ if(printingReport){printingReport=false;render();return}
+ if(!printCopy)return
+ printCopy.remove()
+ printCopy=null
+ document.title=previousTitle
+})
+async function generateRecovery(){
+ if(operator()?.role!=='manager')throw Error('للأدمن الرئيسي فقط')
+ if(m.recovery&&!confirm('سيُلغى الرمز القديم، هل تريد المتابعة؟'))return
+ const code=uid()
+ const auth=await credentials(code)
+ await db.add(stamp('recovery',{auth}),session)
+ render()
+ dialog('احفظ الرمز في مكان آمن',`<p>يظهر مرة واحدة. أي شخص يحصل عليه يمكنه تغيير كلمة مرور الأدمن الرئيسي.</p><code dir="ltr" class="recoveryCode">${esc(code)}</code><div class="actions">${btn('copyRecovery','نسخ الرمز','','btn primary')+btn('close','حفظت الرمز','','btn ghost')}</div>`)
+ modal.addEventListener('close',()=>modal.querySelector('.recoveryCode')?.remove(),{once:true})
+ db.sync(refresh)
+}
+async function showDevices(sync=true){
+ if(sync)await db.sync(refresh)
+ if(!admin()||locked())return
+ const rows=db.devices.map(d=>{
+  const self=d.id===db.state.device,blocked=m.blocked.has(d.id)
+  return `<div class="savedDraft"><div><strong>${esc(d.name)} ${self?pill('هذا الجهاز'):blocked?pill('مفصول','red'):''}</strong>
+  <small>${esc(short(d.id))} · آخر اتصال ${day(d.seen)} ${time(d.seen)}</small></div>
+  ${self||!isAdmin(operator())?'':btn(blocked?'allow':'block',blocked?'السماح مجددًا':'فصل الجهاز','','btn ghost',d.id)}</div>`
+ })
+ dialog('الأجهزة المرتبطة',`<p>يُطبّق الفصل عند المزامنة ولا يمسح البيانات المحلية. الجهاز غير المتصل يمكنه مواصلة العمل حتى يعود الاتصال.</p>
+ ${!m.staff.size?'<p class="hint">فعّل حساب الأدمن من الموظفين لتتمكن من فصل الأجهزة.</p>':''}
+ ${db.error?`<p class="error">${esc(db.error)}</p>`:''}
+ ${db.pending()?'<p class="notice alert">توجد حركات لم تصل للخادم بعد.</p>':''}
+ ${rows.join('')||empty('اتصل بالخادم لعرض الأجهزة')}`)
+}
+function showAudit(){
+ dialog('سجل تعديلات الموظفين والأسعار',`<input id="auditQuery" autofocus placeholder="ابحث بالاسم أو الجهاز أو التاريخ أو نوع التعديل"><div class="auditTrail"></div>`)
+ auditResults('')
+}
+function auditResults(query,limit=100){
+ const labels={phone:'الهاتف',owner:'المدير',name:'الاسم',active:'حالة الحساب',role:'الدور',permissions:'الصلاحيات',password:'كلمة المرور',recovery:'الاسترجاع',device:'الربط',resolve:'مراجعة',close:'إغلاق وردية',code:'الباركود',packCode:'باركود الكرتونة',packSize:'عدد القطع',packPrice:'قطاعي الكرتونة',packWholesale:'جملة الكرتونة',packCost:'تكلفة الكرتونة',price:'سعر القطاعي',wholesale:'سعر الجملة',unit:'وحدة المخزون',category:'القسم',cost:'تكلفة الوحدة',stock:'تسوية المخزون',waste:'التالف والهالك',override:'سعر البيع بالفاتورة',min:'حد التنبيه',expiry:'تاريخ انتهاء رصيد البداية'}
+ const display=(k,v)=>{
+   if(v==null||v==='')return '—'
+   if(k==='permissions')return v.map(x=>rules.find(r=>r[0]===x)?.[1]||x).join('، ')
+   if(k==='role')return ({manager:'الأدمن الرئيسي',admin:'أدمن',cashier:'كاشير',employee:'موظف'})[v]||v
+   if(k==='active')return v?'نشط':'متوقف'
+   if(['price','packPrice','wholesale','packWholesale','cost','packCost','override'].includes(k))return money(v)+' ج.م'
+   return String(v)
+ }
+ const rows=[]
+ for(let i=m.audit.length-1;i>=0;i--){
+   const a=m.audit[i]
+   const title=a.subject+' · '+a.operator
+   const meta=day(a.time)+' · '+time(a.time)+' · '+short(a.device||'محلي')+' · '+short(a.id)
+   const lines=a.changes.map(([k,x,y])=>[labels[k]||k,display(k,x),display(k,y)])
+   if(![title,meta,...lines.flat()].join(' ').toLowerCase().includes(query.trim().toLowerCase()))continue
+   if(rows.length===limit){rows.push(btn('moreAudit','عرض المزيد','','btn ghost',limit+100));break}
+   rows.push(`<article><strong>${esc(title)}</strong><br><small>${esc(meta)}</small>${lines.map(([label,old,next])=>`<p>${esc(label)} · <bdi>${esc(old)}</bdi> ← <bdi>${esc(next)}</bdi></p>`).join('')}</article>`)
+ }
+ $('.auditTrail').innerHTML=rows.join('')||empty('لا توجد تعديلات مطابقة')
+}
+function administration(){
+ const recovery=operator()?.role==='manager'
+ return panel('سجل التعديلات',icon('clipboard-check'),`<div class="pad stack"><p>تابع تعديل بيانات الموظفين والصلاحيات والأسعار والتكلفة، مع القيم السابقة والجديدة.</p>${btn('audit','عرض سجل التعديلات','eye','btn ghost')}</div>`)
+ +(!recovery?'':panel('استرجاع حساب الأدمن',icon('badge-check'),`<div class="pad stack"><p>${m.recovery?'رمز الاسترجاع مفعّل. إصدار رمز جديد يلغي القديم.':'أنشئ رمزًا الآن واحتفظ به خارج الجهاز لاستخدامه إذا نسيت كلمة المرور.'}</p>${btn('generateCode',m.recovery?'إصدار رمز بديل':'إنشاء رمز استرجاع','','btn ghost')}</div>`))
+}
+function settings(){
+ const config=db.state.config
+ return heading('إعدادات المتجر',demo?'أنت في نسخة التجربة. بياناتها مستقلة عن متجرك.':'بيانات المتجر والربط بين الأجهزة',demo?btn('live','بدء العمل الفعلي','store','btn primary'):btn('demo','فتح التجربة','','btn ghost'))+
+ `<div class="settings">${panel('الموظفون والصلاحيات',icon('users'),`<div class="pad stack"><p>${m.staff.size?'إدارة الفريق وصلاحيات كل حساب.':'فعّل حساب الأدمن لحماية الدخول وإنشاء حسابات للموظفين.'}</p>${btn('go',m.staff.size?'إدارة الموظفين':'تفعيل حساب الأدمن','badge-check','btn ghost','team')}</div>`)}${panel('بيانات المتجر','',`<form data-form="shop" class="pad stack">
+ ${field('اسم المتجر','name',m.shop.name,'text','required')+field('اسم المدير','owner',m.shop.owner,'text','required')}
+ <button class="btn primary">حفظ البيانات</button></form>`)}
+ ${panel('المزامنة بين الأجهزة',icon('cloud'),demo?'<p class="pad">المزامنة متاحة في وضع العمل الفعلي. لن تُرسل فواتير التجربة إلى الخادم.</p>':config?
+ `<div class="pad stack"><bdi>${esc(config.url)}</bdi><span id="waiting">حركات في انتظار الإرسال — ${db.pending()}</span><div id="syncNote">${esc(db.error)}</div><small>${esc(config.name||'هذا الجهاز')} · ${esc(short(db.state.device))}</small>${btn('devices','الأجهزة المرتبطة','monitor','btn ghost')}
+ ${btn('sync','مزامنة الآن','refresh-cw','btn primary')+btn('unlink','فصل الجهاز','','btn ghost')}</div>`:
+ `<form class="stack pad" data-form="link"><p>استخدم نفس الرابط والمفتاح على أجهزة المتجر الموثوقة. تتم المزامنة تلقائيًا والبرنامج مفتوح.</p>
+ ${field('اسم الجهاز','terminal','كاشير '+short(db.state.device),'text','required')}
+ ${field('عنوان الخادم','url',location.origin,'url','required dir="ltr"')+field('مفتاح الربط','key','','password','required dir="ltr" autocomplete="off"')}
+ <button class="btn primary">ربط هذا الجهاز</button></form>`)}
+ ${panel('النسخ الاحتياطي',icon('database'),`<div class="pad stack"><p>البيانات محفوظة في هذا المتصفح. نزّل نسخة قبل مسح بيانات الموقع أو تغيير الجهاز. الاستعادة لمتجر فارغ فقط.</p>
+ ${!demo?`<p>نسخة تلقائية عند أول تشغيل يومي أو مع بداية اليوم والبرنامج مفتوح. آخر ٧ أيام استخدام على هذا المتصفح.</p>${db.backupError?`<p class="error">${esc(db.backupError)}</p>`:''}${btn('copies','النسخ اليومية','database','btn ghost')}`:''}
+ ${btn('backup','تنزيل نسخة احتياطية','download','btn ghost')}${reviewCount()?btn('conflicts','سجل تعارضات المزامنة','triangle-alert','btn ghost'):''}${!demo&&!db.state.events.length&&!config?'<label>استعادة نسخة<input type="file" accept=".json" id="restore"></label>':''}</div>`)}${administration()}</div>`
+}
+function help(){
+ return heading('المساعدة','دليل سريع لاستخدام البرنامج')+`<div class="card pad guide">
+ <h2>بدء العمل</h2><p>افتح الإعدادات واختر بدء العمل الفعلي. سجّل اسم المتجر أو اربط جهازك بخادم المتجر قبل إدخال البيانات على جهاز إضافي.</p>
+ <h2>ورديات الخزنة</h2><p>ابدأ بعهدة الدرج. كل حركة نقدية على الجهاز أثناء الوردية تدخل في الرصيد المتوقع. عند الإغلاق أدخل المبلغ الفعلي وسجّل سبب أي فرق.</p>
+ <h2>الموظفون والمرتجعات</h2><p>من الموظفين، فعّل حساب الأدمن ثم أنشئ حسابًا لكل موظف وحدد صلاحياته. يمكن لمن يملك صلاحية المرتجعات فتح الفواتير وإرجاع الكمية المتبقية. يخصم البرنامج المرتجع من الدين المتبقي على الفاتورة والحساب أولًا.</p>
+ <h2>تعليق الفاتورة والأسعار</h2><p>اختر قطاعي أو جملة قبل إضافة الأصناف. لكل وحدة سعر جملة مستقل في بيانات الصنف. عند تغيير نوع السعر يطلب البرنامج تأكيد إعادة التسعير. اضغط تعليق ثم المعلّقة لاستكمال الفاتورة بنفس الحساب على نفس الجهاز. تُحفظ المسودات محليًا ولا تحجز مخزونًا.</p>
+ <h2>الصلاحية والتالف</h2><p>أدخل تاريخ انتهاء الرصيد الافتتاحي في بيانات الصنف، ثم تاريخ الدفعة في كل فاتورة شراء. سجّل دفعات الصنف بالوحدة نفسها وتواريخ مختلفة في فواتير منفصلة. يظهر التنبيه قبل ٣٠ يومًا وعند الانتهاء. لتسجيل خسارة من المخزون، اختر تالف / هالك بجوار الصنف وحدّد الدفعة والسبب.</p>
+ <h2>الكراتين والقطع</h2><p>في المخزون، أدخل رصيد الصنف بالقطع وحدّد عدد القطع في الكرتونة. يمكن تسجيل سعر وباركود منفصلين للكرتونة. في البيع والشراء اختر بالقطعة أو بالكرتونة قبل إضافة كل صنف، أو بدّل الوحدة في السطر. لو للصنف باركود واحد، المسح يضيفه بالوحدة المختارة. لو عنده باركودان، كل باركود يضيف الوحدة الخاصة به. عند الإرجاع اختر قطعة أو كرتونة من السطر الأصلي.</p>
+ <h2>الأصناف والبيع</h2><p>أضف الأصناف ورصيد البداية في المخزون. اضغط «مسح باركود» لاستخدام الكاميرا، أو استخدم قارئ الباركود المضبوط على Enter. الصنف المسجّل يدخل الفاتورة تلقائيًا. الباركود الجديد يفتح إضافة صنف لو عندك الصلاحية. تقدر تمسح باركود القطعة والكرتونة من الزر بجوار كل حقل. عدّل الكمية أو سعر الوحدة داخل الفاتورة. للبيع بالآجل اختر عميلًا ثم سجّل المبلغ المدفوع عند التأكيد.</p>
+ <h2>المشتريات والحسابات</h2><p>تُحسب تكلفة البيع والتالف من الدفعات حسب تاريخ الصلاحية، مع توزيع تكلفة الكرتونة على القطع. يُعرض آخر سعر شراء في بطاقة الصنف. اضغط على اسم العميل أو المورد لمراجعة الحركات. تُخصم المصروفات من الربح، وسداد الديون يغيّر الرصيد فقط.</p>
+ <h2>حماية الحساب</h2><p>بعد تفعيل الأدمن الرئيسي، أنشئ رمز الاسترجاع من الإعدادات واحتفظ به في مكان آمن خارج المتصفح. زر نسيت كلمة مرور الأدمن يظهر بعد تفعيل الرمز.</p>
+  <h2>العمل دون إنترنت</h2><p>افتح البرنامج مرة وأنت متصل على كل جهاز. بعد ربط الأجهزة اترك البرنامج مفتوحًا ليزامن الحركات كل ١٥ ثانية. راجع الأرصدة السالبة لو اتباعت نفس الكمية على جهازين، واستخدم الجرد لتصحيحها بعد المزامنة. عند تعديل بيانات الصنف على جهازين تسري آخر نسخة وصلت للخادم.</p>
+ ${!admin()?'':btn('go','فتح الإعدادات','settings','btn primary','settings')}</div>`
+}
+function render(){
+ m=db.snapshot()
+ if(locked())return loginPage()
+ document.body.classList.remove('locked')
+ if(!allowed(view))view=startView()
+  if(isPos())loadDesk(view)
+ layout()
+ main.innerHTML=(reviewCount()?conflictBanner():'')+({shifts,team,returns:returnPage,home,sale:pos,buy:pos,stock,counts:stock,customers:people,suppliers:people,accounts,reports,settings,help})[view]()
+}
+function refresh(changed){
+ if(changed){
+   m=db.snapshot()
+   if(locked()||document.body.classList.contains('locked')){
+     if(!db.state.revoked&&document.body.classList.contains('locked')&&$('#loginError')&&document.activeElement?.name==='password'){
+       const select=$('.login select')
+       const accounts=[...m.staff.values()].filter(u=>u.active)
+       const previous=select.value
+       select.innerHTML=options(accounts.map(u=>[u.key,u.name+' · '+jobName(u)]),previous)
+       if(select.value!==previous)document.activeElement.value=''
+       return
+     }
+     return render()
+   }
+   const editing=main.contains(document.activeElement)&&document.activeElement.matches('input,select')
+   if(!modal.open&&!editing)render()
+   else if(isPos())$('#results').innerHTML=productList()
+   else if(view==='stock'||view==='counts')$('#results').innerHTML=stockTable()
+   else if(view==='customers'||view==='suppliers')$('#results').innerHTML=peopleTable()
+ }
+ syncStatus()
+ if($('#waiting'))$('#waiting').textContent='حركات في انتظار الإرسال — '+db.pending()
+ if($('#syncNote'))$('#syncNote').textContent=db.error||({online:'تمت المزامنة',offline:'بانتظار الاتصال',syncing:'جاري المزامنة'})[db.status]||''
+}
+function go(next,f=''){
+ modal.close()
+ document.body.classList.remove('open')
+ if(!allowed(next))return toast('تحتاج إلى صلاحيات المدير')
+ view=next;reportPage=0;query='';category='';filter=f
+ render()
+ window.scrollTo(0,0)
+ if(isPos()&&innerWidth>850)$('#query').focus()
+}
+function globalResults(str){
+ const q=str.trim().toLowerCase().replace(/^#/,'')
+ const goods=m.products.filter(p=>(p.name+' '+p.code+' '+(p.packCode||'')).toLowerCase().includes(q)).slice(0,6)
+ const rows=m.journal.filter(r=>r.lines&&r.id.startsWith(q)).slice(0,5)
+ return goods.map(p=>btn('edit',esc(p.name)+' · '+cash(p.price),'package','lowRow',p.key)).join('')+rows.map(r=>btn('receipt',labelOf(r)+' #'+esc(short(r.id))+' · '+cash(r.sum),'receipt','lowRow',r.id)).join('')||empty('لا توجد نتائج')
+}
+function showError(e){
+ const msg=e.message==='Failed to fetch'?'تعذّر الاتصال بالخادم. راجع العنوان والشبكة.':e.message
+ if(!modal.open&&$('#loginError')){$('#loginError').textContent=msg;return}
+ if(modal.open){
+  modal.querySelector('.error')?.remove()
+  const el=document.createElement('p');el.className='error';el.textContent=msg;modal.append(el)
+ }else toast(msg)
+}
+function mayAct(a,id){
+ if(a==='scan')return id?has('product'):scanView()&&has(view)
+ if(['go','menu','close','print','profile','logout','sync','receipt'].includes(a))return true
+ if(['tier','hold','held','resume','discard','category','mode','add','inc','remove','dec','clear','checkout'].includes(a))return isPos()&&has(view)
+ if(['openTill','closeTill','tillReport'].includes(a))return has('shifts')
+ if(a==='refund')return mayReturn(m.invoices.get(id))
+ if(a==='allBack')return allowed('returns')
+ if(a==='party')return has(kind()==='customer'?'customers':'suppliers')
+ if(a==='statement'||a==='pay'){
+  const customer=m.people.get(id)?.kind==='customer'
+  return has(a==='statement'?(customer?'customers':'suppliers'):(customer?'collect':'settle'))
+ }
+ const key={page:'reports',waste:'waste',expiry:'stock',low:'stock',edit:'product',setupPack:'product',count:'counts',expense:'expense'}[a]
+ return !!key&&has(key)
+}
+async function action(a,id){
+ if(locked()&&!['live','close','forgot'].includes(a))return
+ if(a==='forgot'&&m.recovery&&!db.state.revoked){
+   return dialog('استرجاع الأدمن الرئيسي',`<div class="stack"><p>أدخل الرمز الذي حفظته مسبقًا. بعد الاستخدام، أنشئ رمزًا جديدًا من الإعدادات.</p>
+   ${field('رمز الاسترجاع','code','','password','required dir="ltr" autocomplete="off"')}
+   ${field('كلمة المرور الجديدة','password','','password','required minlength="8" autocomplete="new-password"')}
+   ${field('تأكيد كلمة المرور','confirm','','password','required minlength="8" autocomplete="new-password"')}</div>`,'recover','تعيين كلمة مرور جديدة')
+ }
+ if(!admin()&&!mayAct(a,id)&&!(a==='live'&&demo&&locked()))throw Error('ليست لديك صلاحية لهذه العملية')
+ const p=m.goods.get(id),person=m.people.get(id)
+ switch(a){
+ case 'page':reportPage=+id;render();return
+  case 'go':return go(id)
+ case 'logout':resetSession();return render()
+ case 'profile':return dialog(esc(operator().name),`<div class="stack">${has('shifts')?btn('go','ورديات الخزنة','banknote','btn ghost','shifts'):''}${!admin()?'':btn('go','الموظفون والصلاحيات','users','btn ghost','team')}${btn('logout','تسجيل الخروج','log-out','btn primary')}</div>`)
+ case 'accessInfo':return accessInfo(id)
+ case 'staff':return editStaff(id)
+ case 'toggle':{
+  const user=m.staff.get(id)
+  if(!user||!canManage(operator(),user)||user.key===session.actor)throw Error('لا يمكنك إيقاف هذا الحساب')
+  if(user.active&&[...m.active.values()].some(s=>s.actor===id))throw Error('أغلق وردية الموظف أولًا')
+  return dialog(user.active?'إيقاف الحساب':'تفعيل الحساب',`<input name="id" type="hidden" value="${esc(id)}"><input name="rev" type="hidden" value="${esc(user.id)}"><p>${esc(user.name)} · سيطبق التغيير على الأجهزة الأخرى بعد المزامنة.</p>`,'toggle','تأكيد')
+ }
+ case 'conflicts':return conflicts()
+ case 'ack':{
+  if(confirm('تأكيد مراجعة الحركات؟ سيُحفظ سجلها في النسخ الاحتياطية.')){
+   for(const key of JSON.parse(modal.dataset.reviewIds))await db.add(stamp('resolve',{key}),session)
+   db.sync(refresh)
+   modal.close();render()
+  }
+  return
+ }
+ case 'openTill':return openTill()
+ case 'remoteTill':return closeTill(id)
+  case 'closeTill':return closeTill()
+ case 'tillReport':return tillReport(id)
+ case 'refund':return refundForm(id)
+ case 'allBack':
+  for(const el of modal.querySelectorAll('[data-index]')){
+   if(+el.dataset.factor>1&&+el.dataset.left%(1000*el.dataset.factor)){
+    el.closest('.refundLine').querySelector('select').value='1'
+    el.dataset.factor='1'
+    el.max=qty(el.dataset.left)
+   }
+   el.value=el.max
+  }
+  return previewRefund()
+ case 'menu':return document.body.classList.toggle('open')
+ case 'close':return modal.close()
+ case 'print':return window.print()
+ case 'waste':return wasteForm(p)
+ case 'expiry':return showExpiry(id)
+ case 'low':return go('stock','low')
+ case 'search':return dialog('البحث السريع',`<input id="global" autofocus placeholder="اسم الصنف أو الباركود أو رقم الفاتورة"><div id="matches">${globalResults('')}</div>`)
+ case 'scan':return openScanner(id)
+ case 'edit':return editProduct(id)
+ case 'count':return dialog('جرد '+esc(p.name),`<input name="id" type="hidden" value="${esc(id)}"><input name="before" type="hidden" value="${p.stock}"><p>الرصيد المسجل ${quantityLabel(p.stock,p.unit)}</p>`+number('الكمية الفعلية','after',Math.max(0,qty(p.stock)),fractional(p.unit)?'.001':1),'count','تسجيل الجرد')
+ case 'party':return dialog((id?'تعديل ':'إضافة ')+(kind()==='customer'?'عميل':'مورد'),`<input type="hidden" name="id" value="${esc(id)}"><div class="stack">${field('الاسم','name',person?.name,'text','required autofocus')+field('رقم الهاتف','phone',person?.phone,'tel')}</div>`,'party')
+ case 'pay':return dialog('سداد · '+esc(person.name),`<input type="hidden" name="id" value="${esc(id)}"><p>المستحق ${cash(person.balance)}</p>`+number('قيمة السداد','amount',person.balance/100,'.01','.01'),'pay')
+ case 'statement':return dialog('كشف حساب · '+esc(person.name),`<p>${person.advance?'رصيد مقدم '+cash(person.advance):'الرصيد الحالي '+cash(person.balance)}</p>`+invoiceTable(m.journal.filter(r=>r.party===id)))
+ case 'expense':return dialog('مصروف جديد',`<div class="stack">${field('البند','name','','text','required autofocus')+number('قيمة المصروف','amount','','.01','.01')}</div>`,'expense')
+ case 'receipt':return receipt(id)
+ case 'tier':return changeTier(id==='wholesale')
+ case 'hold':return holdCart()
+ case 'held':return heldList()
+ case 'resume':case 'discard':return openDraft(id,a==='discard')
+ case 'category':category=id;render();return
+ case 'mode':
+  cartonMode[view]=id==='carton';saveDesk()
+  $('.posTools .unitTabs').outerHTML=unitSwitcher()
+  $('#results').innerHTML=productList()
+  if(innerWidth>850)$('#query').focus()
+  return
+ case 'setupPack':return editProduct(id,true)
+ case 'add':return addItem(id)
+ case 'inc':setQuantity(+id,cart()[+id].qty+1000);saveDesk();$('#basket').innerHTML=basket();return
+ case 'remove':case 'dec':{
+  const l=cart()[+id]
+  if(a==='remove'||l.qty<=1000)cart().splice(cart().indexOf(l),1)
+  else l.qty-=1000
+  saveDesk();$('#basket').innerHTML=basket();return
+ }
+ case 'clear':if(confirm('إفراغ الفاتورة الحالية؟')){setDraft(view,freshDraft());saveDesk();render()}return
+ case 'checkout':return checkout()
+ case 'live':return dialog('بدء العمل الفعلي','<p>هتفتح بيانات متجرك الحقيقي من غير أصناف التجربة. لو ده جهاز إضافي، اربطه بالخادم من الإعدادات قبل إضافة أي بيانات.</p>','live','فتح المتجر')
+ case 'demo':return db.changeMode('demo')
+ case 'sync':await db.sync(refresh);return
+ case 'unlink':
+  if(confirm('فصل المزامنة والإبقاء على بيانات المتجر بهذا الجهاز؟')){await db.update(s=>s.config=null);render()}
+  return
+ case 'moreAudit':return auditResults($('#auditQuery').value,+id)
+ case 'copyRecovery':{
+  await navigator.clipboard.writeText($('.recoveryCode').textContent)
+  $('[data-a=copyRecovery]').textContent='تم النسخ'
+  return
+ }
+ case 'generateCode':return generateRecovery()
+ case 'audit':return showAudit()
+ case 'devices':return showDevices()
+ case 'block':case 'allow':{
+  if(!isAdmin(operator())||!db.state.config||id===db.state.device)throw Error('غير مسموح')
+  const device=db.devices.find(d=>d.id===id)
+  if(!device||!confirm((a==='block'?'فصل الجهاز وإيقاف مزامنته عند الاتصال التالي؟ ':'إعادة السماح بالمزامنة؟ ')+device.name))return
+  await db.add(stamp('device',{key:id,blocked:a==='block'}),session)
+  await db.sync(refresh)
+  return showDevices(false)
+ }
+ case 'copies':{
+  await db.daily()
+  const dates=await db.copyDates()
+  return dialog('النسخ الاحتياطية اليومية',`<p>نزّل النسخة واحتفظ بها خارج الجهاز. للاستعادة استخدم متجرًا فارغًا في وضع العمل الفعلي.</p>
+  ${db.backupError?`<p class="error">${esc(db.backupError)}</p>`:''}
+  ${db.state.config?`<p>نسخة الخادم اليومية · ${db.serverBackupError?'تعذّر النسخ':esc(db.serverCopy||'بانتظار المزامنة')} · آخر ١٤ يومًا في مجلد backups</p>`:''}`+
+  (dates.map(date=>btn('backup',esc(date)+' · تنزيل','download','lowRow',date)).join('')||empty('لا توجد نسخ بعد')))
+ }
+ case 'backup':{
+  const data=id?await db.savedCopy(id):db.backupData()
+  if(!data)throw Error('النسخة غير متاحة')
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
+  a.download='baqala-'+db.mode+'-'+(id||day(Date.now()))+'.json'
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+  return
+ }
+ }
+}
+document.addEventListener('click',ev=>{
+ const el=ev.target.closest('[data-a]')
+ if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
+})
+document.addEventListener('input',e=>{
+ if(e.target.closest('[data-form="product"]'))updatePackPreview()
+ if(e.target.hasAttribute('data-index'))previewRefund()
+ if(e.target.name==='amount'&&$('#difference')&&e.target.closest('[data-form="closeTill"]')){
+   const diff=amount(e.target.value)-Number(e.target.form.elements.expected.value)
+   $('#difference').innerHTML=e.target.value===''?'':diff===0?pill('مطابق','green'):pill((diff>0?'زيادة ':'عجز ')+cash(Math.abs(diff)),'orange')
+   e.target.form.elements.note.required=diff!==0
+ }
+ if(e.target.id==='query'){
+  query=e.target.value
+  $('#results').innerHTML=view==='returns'?returnTable():isPos()?productList():['stock','counts'].includes(view)?stockTable():peopleTable()
+ }
+ if(e.target.id==='auditQuery')auditResults(e.target.value)
+ if(e.target.id==='global')$('#matches').innerHTML=globalResults(e.target.value)
+})
+document.addEventListener('change',async e=>{
+ const el=e.target
+ try{
+  if(el.name==='profile')applyProfile(el.form,el.value)
+  if(el.name==='right')changeRight(el)
+  if(el.id==='range'){range=+el.value;render()}
+  if(el.id==='filter'||el.name==='from'||el.name==='to')reportPage=0
+   if(el.id==='filter'){filter=el.value;render()}
+  if(el.name==='from'){reportStart=el.value;render()}
+  if(el.name==='to'){reportEnd=el.value;render()}
+  if(el.id==='partySelect'){parties[view]=el.value;saveDesk()}
+  if(el.hasAttribute('data-expiry')){cart()[+el.dataset.expiry].expiry=el.value;saveDesk()}
+  if(el.id==='restore'&&admin()&&el.files[0]){
+   await db.restore(JSON.parse(await el.files[0].text()))
+   render();toast('تمت استعادة البيانات')
+  }
+  if(el.hasAttribute('data-refund-unit')){
+   const input=el.closest('.refundLine').querySelector('input')
+   input.dataset.factor=el.value
+   input.max=Math.floor(input.dataset.left/(1000*el.value))
+   input.value='0'
+   previewRefund()
+  }
+  if(el.hasAttribute('data-unit')){
+    try{switchLine(+el.dataset.unit,el.value==='carton')}
+    finally{saveDesk();$('#basket').innerHTML=basket()}
+  }
+  if(el.dataset.qty||el.dataset.price){
+   const i=+(el.dataset.qty??el.dataset.price),l=cart()[i]
+   if(el.value===''||!el.validity.valid||+el.value>1e8)toast(l.packSize&&el.dataset.qty?'أدخل عددًا صحيحًا من الكراتين':'قيمة غير صالحة')
+   else if(el.dataset.price&&(!isSale()||has('price')))l.price=amount(el.value)
+   else if(el.dataset.qty){
+    try{setQuantity(i,Math.round(el.value*1000))}catch(err){toast(err.message)}
+   }
+   if(l.packSize)el.closest('.line').querySelector('.equivalent').textContent='يعادل '+quantityText(qty(stockQty(l)),l.baseUnit)
+   el.value=el.dataset.price?l.price/100:qty(l.qty)
+   el.closest('.line').querySelector('b').innerHTML=cash(lineTotal(l.price,l.qty))
+   $('.checkout b').innerHTML=cash(total(cart()));saveDesk()
+  }
+ }catch(err){showError(err)}
+})
+document.addEventListener('keydown',e=>{
+ if($('#scanner'))return
+ if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();if(!modal.open&&admin()&&!locked())action('search').catch(showError)}
+ if(e.key==='Escape')document.body.classList.remove('open')
+ if(e.key==='Enter'&&e.target.closest('.barcodeField input')){
+   e.preventDefault()
+   e.target.select()
+   return
+ }
+ if(modal.open||locked()||!scanView()||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return
+ if(e.target.id==='query'&&e.key==='Enter'){
+   e.preventDefault()
+   try{receiveBarcode(e.target.value,true)}catch(err){showError(err)}
+   if(!modal.open)e.target.select()
+ }else if(e.key.length===1&&e.key!==' '&&!e.target.closest('input,select,textarea,[contenteditable]')){
+   // Keyboard-wedge readers can start a new scan after clicking a basket button.
+   $('#query').focus()
+   $('#query').select()
+ }
+})
+let saving=false
+document.addEventListener('submit',async e=>{
+ e.preventDefault()
+ if(saving)return
+ saving=true
+ const form=e.target,d=Object.fromEntries(new FormData(form)),type=form.dataset.form
+ const submit=form.querySelector('button:not([type="button"])')
+ submit.disabled=true
+ try{
+  let event,nextReport
+  if(db.state.revoked||locked()&&!['login','live','recover'].includes(type))throw Error('سجّل الدخول أولًا')
+  if(!admin()&&!['login','live','recover','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
+  switch(type){
+   case 'recover':{
+    if(!m.recovery||d.password!==d.confirm)throw Error('تأكد من رمز الاسترجاع وتطابق كلمتي المرور')
+    const rev=m.recovery.id
+    const key=m.recovery.actor
+    const recovery=await unlock({key,auth:m.recovery.auth},d.code.trim()).catch(()=>{throw Error('رمز الاسترجاع غير صحيح')})
+    event=stamp('recover',{rev,auth:await credentials(d.password)})
+    await db.add(event,recovery)
+    resetSession();render()
+    toast('تم تغيير كلمة المرور. سجّل الدخول ثم أنشئ رمز استرجاع جديدًا')
+    db.sync(refresh)
+    return
+   }
+   case 'login':{
+    const employee=m.staff.get(d.id)
+    if(!employee?.active)throw Error('الحساب غير متاح')
+    session={...await unlock(employee,d.password),revision:employee.id}
+    view=startView()
+    render()
+    return
+   }
+   case 'staff':
+    await saveEmployee(d,form)
+    modal.close();render();db.sync(refresh);toast('تم حفظ الحساب')
+    return
+   case 'toggle':{
+    const u=m.staff.get(d.id)
+    if(u?.id!==d.rev)throw Error('تم تعديل الحساب. افتحه مرة أخرى')
+    event=stamp('staff',{key:u.key,rev:u.id,name:u.name,role:u.role,auth:u.auth,active:!u.active,...(u.permissions?{permissions:u.permissions}:{})})
+    break
+   }
+   case 'openTill':event=stamp('open',{amount:amount(d.amount)});break
+   case 'closeTill':{
+    const shift=m.shifts.get(d.id),remote=shift?.device!==db.state.device
+    if(!shift||shift.close||shift.expected!==+d.expected)throw Error('تغيّر رصيد الوردية. راجع النقدية مرة أخرى')
+    if(remote&&!admin())throw Error('الأدمن فقط يمكنه إغلاق وردية جهاز آخر')
+    if((remote||shift.expected!==amount(d.amount))&&!d.note.trim())throw Error('اذكر سبب الإغلاق أو الفرق')
+    event=stamp('close',{shift:d.id,expected:shift.expected,remote,amount:amount(d.amount),note:d.note.trim()})
+    nextReport=d.id
+    break
+   }
+   case 'refund':{
+    const {original,amount:sum,paid,items}=quoteFrom(form)
+    if(String(paid)!==form.dataset.paid){previewRefund();throw Error('تغيّر الرصيد. راجع المبلغ الجديد قبل التأكيد')}
+    event=stamp('refund',{original,amount:sum,paid,items,reason:d.reason.trim()})
+    break
+   }
+   case 'live':return db.changeMode('live')
+   case 'shop':event=stamp('shop',{name:d.name.trim(),owner:d.owner.trim()});break
+   case 'link':
+    if(await db.link(d.url.trim(),d.key.trim(),d.terminal)){render();await db.sync(refresh);toast(db.error||'تم ربط الجهاز')}
+    return
+   case 'expense':event=stamp('expense',{name:d.name.trim(),amount:amount(d.amount)});break
+   case 'pay':event=stamp('payment',{party:d.id,amount:amount(d.amount)});break
+   case 'party':event=stamp('party',{key:d.id||uid(),kind:kind(),name:d.name.trim(),phone:d.phone.trim()});break
+   case 'product':event=stamp('product',{...packDetails(d),expiry:d.expiry,wholesale:d.wholesale===''?null:amount(d.wholesale),key:d.id||uid(),name:d.name.trim(),code:d.code.trim(),unit:d.unit.trim(),category:d.category.trim(),price:amount(d.price),cost:amount(d.cost),min:Math.round(d.min*1000),open:Math.round((d.open||0)*1000)});break
+   case 'waste':{
+    const p=m.goods.get(d.id)
+    if(!has('waste')||!p||+d.unit!==1&&(+d.unit!==p.packSize||!Number.isInteger(+d.qty)))throw Error('راجع الوحدة والكمية')
+    event=stamp('waste',{key:d.id,kind:d.kind,expiry:d.expiry,reason:d.reason.trim(),qty:Math.round(d.qty*1000)*Number(d.unit)})
+    break
+   }
+   case 'count':event=stamp('count',{key:d.id,before:+d.before,after:Math.round(d.after*1000)});break
+   case 'invoice':{
+    const lines=structuredClone(cart()),sum=total(lines)
+    // A draft may predate the owner's correction of a numeric label to "قطعة".
+    for(const line of lines){
+     const field=line.packSize?'baseUnit':'unit'
+     if(!hasUnitName(line[field])&&m.goods.get(line.key)?.unit==='قطعة')line[field]='قطعة'
+    }
+    const paid=d.paid===undefined?sum:amount(d.paid)
+    if(paid>sum)throw Error('المدفوع أكبر من الإجمالي')
+    saveDesk()
+    event={...stamp(view,{lines,paid,party:parties[view]}),id:desks[view].active.id}
+    break
+   }
+  }
+  await db.add(event,session)
+  modal.close()
+  if(type==='party'&&isPos()){parties[view]=event.key;saveDesk()}
+  if(type==='invoice'){setDraft(view,freshDraft());saveDesk();query='';category=''}
+  render()
+  if(type==='product'&&isPos()&&form.dataset.scanned===view){
+    try{scanToBasket(m.goods.get(event.key),cartonMode[view])}
+    catch(err){toast('تم حفظ الصنف، ولم يُضف للفاتورة. '+err.message)}
+    if(innerWidth>850)$('#query').focus()
+  }
+  else if(type==='invoice'||type==='refund')receipt(event.id)
+  else if(nextReport)tillReport(nextReport)
+  else toast('تم الحفظ')
+  db.sync(refresh)
+ }catch(err){showError(err)}finally{saving=false;submit.disabled=false}
+})
+try{
+ await db.init()
+ render()
+ db.listen(refresh)
+ if(!demo)navigator.storage?.persist?.().catch(()=>{})
+ if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>toast('تعذّر تجهيز التشغيل دون اتصال'))
+}catch(err){
+ main.textContent='تعذّر فتح المتجر. استخدم متصفحًا حديثًا على localhost أو HTTPS مع تفعيل التخزين المحلي.'
+ console.error(err)
+}
+
+// Staff sessions stay in memory. Closing a tab requires a new login.
+function resetSession(){
+ closeScanner()
+ session=null
+ delete desks.sale;delete desks.buy
+ carts.sale=[];carts.buy=[]
+ cartonMode.sale=false;cartonMode.buy=false
+ parties.sale='';parties.buy=''
+ view='home';query='';category='';filter=''
+ document.body.classList.remove('open')
+ modal.close()
+ modal.replaceChildren()
+}
+function loginPage(){
+ resetSession()
+ document.body.classList.add('locked')
+ $('#bar').replaceChildren()
+ $('#side').replaceChildren()
+ document.title=m.shop.name+' | دخول'
+ if(db.state.revoked){
+  main.innerHTML=`<section class="login card"><h1>تم فصل الجهاز</h1><p>أوقف الأدمن الوصول لهذا الجهاز. بقيت الحركات المعلّقة على الجهاز. تُستأنف المزامنة عند السماح له مجددًا.</p></section>`
+  return
+ }
+ const users=[...m.staff.values()].filter(u=>u.active)
+ main.innerHTML=`<section class="login card"><img src="/mark.svg" width="56" alt=""><h1>${esc(m.shop.name)}</h1><p>${demo?'تسجيل الدخول إلى النسخة التجريبية':'اختر حسابك لتسجيل الدخول'}</p>
+ <form data-form="login" class="stack">
+ <label>الموظف<select name="id">${options(users.map(u=>[u.key,u.name+' · '+jobName(u)]),currentShift()?.actor)}</select></label>
+ ${field('كلمة المرور','password','','password','required autocomplete="current-password"')}
+ <div id="loginError" role="alert" class="error"></div>
+ <button class="btn primary">تسجيل الدخول ${icon('arrow-left',18)}</button></form>
+ ${m.recovery?btn('forgot','نسيت كلمة مرور الأدمن؟','','link'):''}
+ ${demo?btn('live','فتح المتجر الفعلي','','link'):''}</section>`
+}
+function team(){
+ const list=[...m.staff.values()]
+ const first=!list.length
+ const title=heading('الموظفون والصلاحيات',first?'ابدأ بإنشاء حسابك الرئيسي للمتجر':'إدارة حسابات الفريق وتحديد صلاحيات كل موظف',btn('staff',first?'تفعيل حساب الأدمن':'إضافة موظف','plus','btn primary'))
+ if(first)return title+`<section class="card teamStart"><span class="badge blue">${icon('badge-check',32)}</span><h2>حساب الأدمن الرئيسي</h2>
+ <p>سجّل اسمك وكلمة مرورك أولًا. بعد التفعيل تقدر تضيف الموظفين وتدّي لكل واحد الصلاحيات المناسبة لشغله.</p>
+ <div class="tools">${['كاشير','أمين مخزن','محاسب','مشرف','أدمن'].map(t=>pill(t)).join('')}</div></section>
+ <p class="notice">${icon('info',18)} أغلق الورديات وزامن الأجهزة قبل التفعيل. أنشئ حساب الأدمن الرئيسي مرة واحدة على جهاز واحد.${demo?' أنت الآن في التجربة، ولن تنتقل الحسابات إلى المتجر الفعلي.':''}</p>`
+ const active=list.filter(u=>u.active).length
+ const records=list.map(u=>{
+  const editable=canManage(operator(),u)
+  const self=u.key===session.actor
+  const buttons=editable?btn('staff',self?'حسابي':'تعديل','pencil','link',u.key)+(!self?btn('toggle',u.active?'إيقاف':'تفعيل','',u.active?'link danger':'link',u.key):''):'—'
+  return [`<div class="staffName"><span class="avatar">${esc(u.name[0])}</span><strong>${esc(u.name)}</strong>${self?pill('أنت','blue'):''}</div>`,pill(jobName(u),u.role==='manager'||u.role==='admin'?'purple':'blue'),
+   btn('accessInfo',u.role==='manager'||u.role==='admin'?'كل الصلاحيات':permissions(u).length+' من '+rights.length,'eye','link',u.key),
+   u.active?pill('نشط','green'):pill('موقوف','red'),`<div class="tools">${buttons}</div>`]
+ })
+ return title+panel('فريق المتجر · '+list.length,`<div class="tools">${pill('نشط · '+active,'green')}${pill('موقوف · '+(list.length-active),'red')}</div>`,table(['الموظف','الدور','الصلاحيات','الحالة','الإجراءات'],records),'staffList')+
+ `<div class="settings teamInfo">${panel('صلاحيات الإدارة',icon('badge-check'),'<p class="pad">الأدمن الرئيسي وحده يرقّي الموظفين إلى أدمن أو يسحب منهم الدور. الأدمن الإضافي يدير حسابات الموظفين وإعدادات المتجر، ولا يعدّل حسابات الأدمن الآخرين.</p>')}
+ ${panel('تخصيص صلاحيات الموظف',icon('clipboard-check'),'<p class="pad">اختر دورًا جاهزًا ثم عدّل الاختيارات. اضغط على عدد الصلاحيات لمراجعتها. عند تعديل حساب موظف سيُطلب منه تسجيل الدخول بعد المزامنة.</p>')}</div>
+ <p class="notice">${icon('info',18)} استخدم أجهزة موثوقة. كل جهاز مرتبط يحفظ نسخة كاملة من البيانات للعمل دون إنترنت. زامن أجهزة الموظف قبل تغيير صلاحياته.</p>`
+}
+function accessInfo(id){
+ const user=m.staff.get(id)
+ const labels=rules.filter(([k])=>permissions(user).includes(k)).map(([,label])=>label)
+ const history=db.getEvents().filter(e=>e.type==='staff'&&e.key===id).reverse()
+ dialog('صلاحيات '+esc(user.name),`<p>${jobName(user)} · ${user.active?'نشط':'موقوف'}</p>
+ <div class="tools">${labels.map(t=>pill(t)).join('')}${['manager','admin'].includes(user.role)?pill('إدارة الموظفين والإعدادات','purple'):''}</div>
+ <h3 class="logTitle">سجل الحساب</h3>`+table(['التاريخ','تم بواسطة','الدور','الحالة'],history.map(e=>[day(e.time)+' · '+time(e.time),esc(m.staff.get(e.actor)?.name),jobName(e),e.active?'نشط':'موقوف'])))
+}
+function profileName(user){
+ if(user?.role==='admin')return 'admin'
+ if(!user)return 'cashier'
+ return Object.keys(presets).find(k=>presets[k][0]===jobName(user))||'custom'
+}
+function rightsEditor(user){
+ const profile=profileName(user)
+ const selected=user?permissions(user):presets.cashier[1]
+ const optionsList=[...Object.entries(presets).map(([id,[t]])=>[id,t]),['custom','مخصص']]
+ if(operator().role==='manager')optionsList.push(['admin','أدمن'])
+ return `<div class="accessHead"><label>دور الموظف<select name="profile">${options(optionsList,profile)}</select></label><span id="rightCount"></span></div>
+ <div class="accessNotice hint"></div>
+ <div class="rightGrid">${groups.map(([title,i,items])=>`<fieldset><legend>${icon(i,17)}${title}</legend>${items.map(([k,t])=>`<label class="rightOption"><input type="checkbox" name="right" value="${k}" ${selected.includes(k)?'checked':''}><span>${t}</span></label>`).join('')}</fieldset>`).join('')}</div>`
+}
+function updateRightSummary(form){
+ const full=form.elements.profile.value==='admin'
+ const count=form.querySelectorAll('[name=right]:checked').length
+ form.querySelector('#rightCount').innerHTML=pill(full?'كل الصلاحيات':count+' من '+rights.length,'blue')
+ form.querySelector('.accessNotice').textContent=full?'يشمل إعدادات المتجر والنسخ الاحتياطي وإدارة الموظفين. ترقية أدمن آخر للمالك فقط.':'اختيار صلاحية يفعّل متطلباتها تلقائيًا. إلغاء متطلب يلغي الصلاحيات التي تعتمد عليه.'
+ form.querySelector('.rightGrid').hidden=full
+}
+function changeRight(input){
+ const form=input.form
+ const selected=new Set([...form.querySelectorAll('[name=right]:checked')].map(el=>el.value))
+ function enable(key){
+  selected.add(key)
+  for(const dep of rules.find(([k])=>k===key)[2]||[])enable(dep)
+ }
+ function disable(key){
+  selected.delete(key)
+  for(const [k,,deps=[]] of rules)if(deps.includes(key))disable(k)
+ }
+ if(input.checked)enable(input.value)
+ else disable(input.value)
+ form.querySelectorAll('[name=right]').forEach(el=>el.checked=selected.has(el.value))
+ form.elements.profile.value='custom'
+ updateRightSummary(form)
+}
+function applyProfile(form,profile){
+ const selected=presets[profile]?.[1]
+ if(selected)form.querySelectorAll('[name=right]').forEach(el=>el.checked=selected.includes(el.value))
+ updateRightSummary(form)
+}
+function editStaff(id){
+ const user=m.staff.get(id)
+ const first=!m.staff.size
+ if(!first&&!canManage(operator(),user))throw Error('لا يمكنك تعديل هذا الحساب')
+ const custom=!first&&user?.key!==session.actor
+ const title=first?'تفعيل حساب الأدمن الرئيسي':user?'تعديل حساب '+esc(user.name):'إضافة موظف'
+ dialog(title,`<input name="id" type="hidden" value="${esc(id)}"><input name="rev" type="hidden" value="${esc(user?.id)}">
+ <div class="staffFields ${custom?'wide':''}">
+ ${field(first?'اسم الأدمن':'اسم الموظف','name',user?.name||(first?m.shop.owner:''),'text','required autofocus autocomplete="off"')}
+ ${field(user?'كلمة مرور جديدة (اختياري)':'كلمة المرور','password','','password','minlength="8" placeholder="٨ أحرف على الأقل" autocomplete="new-password" '+(user?'':'required'))}
+ ${field('تأكيد كلمة المرور','confirm','','password','autocomplete="new-password" '+(user?'':'required'))}</div>
+ ${custom?rightsEditor(user):`<p class="hint">${first?'بعد التفعيل افتح الإعدادات وأنشئ رمز استرجاع واحتفظ به خارج الجهاز.':'يمكنك تغيير اسمك أو كلمة مرورك فقط. لا يمكنك تعطيل حسابك أو تعديل صلاحياتك.'}</p>`}`,'staff',first?'تفعيل الحساب':user?'حفظ التغييرات':'إنشاء الحساب')
+ if(custom)updateRightSummary(modal.querySelector('form'))
+}
+async function saveEmployee(d,form){
+ const previous=m.staff.get(d.id)
+ const first=!m.staff.size
+ if(d.id&&previous?.id!==d.rev)throw Error('تغير الحساب. افتحه من جديد')
+ if(first&&m.active.size)throw Error('أغلق الورديات المفتوحة قبل تفعيل الحسابات')
+ if(d.password!==d.confirm)throw Error('كلمتا المرور غير متطابقتين')
+ const name=d.name.trim()
+ if(!name)throw Error('اكتب اسم الموظف')
+ if([...m.staff.values()].some(u=>u.key!==d.id&&u.name.toLowerCase()===name.toLowerCase()))throw Error('الاسم مستخدم بالفعل')
+ const self=first||previous?.key===session.actor
+ const role=first?'manager':self?previous.role:d.profile==='admin'?'admin':'employee'
+ const selected=role==='employee'?new FormData(form).getAll('right'):[]
+ if(role==='employee'&&!selected.length)throw Error('اختر صلاحية واحدة على الأقل')
+ if(previous&&[...m.active.values()].some(s=>s.actor===previous.key)&&role==='employee'&&!selected.includes('shifts'))throw Error('أغلق وردية الموظف أولًا')
+ const auth=previous&&!d.password?previous.auth:await credentials(d.password)
+ const event=stamp('staff',{name,key:previous?.key||uid(),rev:d.rev,active:previous?.active??true,role,auth,...(role==='employee'?{permissions:selected}:{})})
+ const next=first||self&&d.password?await unlock(event,d.password):session
+ await db.add(event,first?next:session)
+ if(self)session={...next,revision:event.id}
+}
+function reviewItems(){
+ const rows=new Map()
+ for(const x of db.reviews)if(!m.reviewed.has(x.id))rows.set(x.id,{...x,type:x.kind,reasons:['لم تُحتسب · '+x.reason]})
+ for(const {event:e,reason,reviewed} of db.state.held)if(!reviewed&&!m.reviewed.has(e.id))rows.set(e.id,{...e,reasons:['لم تُحتسب · '+reason]})
+ for(const issue of m.issues.values())rows.set(issue.id,issue)
+ return [...rows.values()]
+}
+function reviewCount(){return reviewItems().length}
+function conflictBanner(){
+ return `<div class="notice alert">${icon('triangle-alert')}<strong>حركات تحتاج مراجعة · ${reviewCount()}</strong>${admin()?btn('conflicts','مراجعة','','link'):'أبلغ المدير لمراجعتها'}</div>`
+}
+function conflicts(){
+ const items=reviewItems()
+ dialog('حركات تحتاج مراجعة',`<p>طابق الأرصدة مع الفواتير والدرج. تأكيد المراجعة لا يغيّر الأرصدة. تفاصيل الحركات المرفوضة محفوظة في نسخة جهازها الاحتياطية.</p><div class="reviewTable">`
+ +table(['الحركة','الموظف أو الجهاز','التاريخ','التفاصيل'],items.map(e=>[esc(types[e.type]||e.type)+' · '+esc(short(e.id)),esc(e.operator||m.staff.get(e.actor)?.name||e.device?.slice(0,8)||'—'),day(e.time),e.reasons.map(esc).join('<br>')+(e.lines?'<br>'+cash(total(e.lines)):e.amount!=null?'<br>'+cash(e.amount):'')]))+'</div>'+
+ `<div class="actions">${btn('backup','نسخة احتياطية','download','btn ghost')}${btn('ack','تمت المراجعة','check','btn primary')}</div>`)
+ modal.dataset.reviewIds=JSON.stringify(items.map(x=>x.id))
+}
+
+// Each terminal owns its drawer. Other terminals can inspect its synced history.
+function tillTiles(s){
+ const values=[['عهدة البداية',s.amount,'wallet','blue'],['مقبوضات',s.received,'arrow-down-left','green'],['مدفوعات',s.spent,'arrow-up-right','red'],['النقدية المتوقعة',s.expected,'banknote','purple']]
+ return `<div class="grid metrics">${values.map(([label,n,i,c])=>`<div class="card metric ${c}"><div class="metricTop"><span class="badge">${icon(i)}</span>${label}</div><div class="metricRow"><b>${cash(n)}</b></div></div>`).join('')}</div>`
+}
+function shifts(){
+ const active=currentShift(),s=ownShift()||(has('allShifts')&&active)
+ const list=[...m.shifts.values()].reverse().filter(x=>has('allShifts')||x.actor===session.actor)
+ const tools=!active?btn('openTill','فتح وردية','plus','btn primary'):s?btn('closeTill','إغلاق الوردية','calculator','btn ghost')+(has('sale')&&ownShift()?btn('go','فاتورة بيع','plus','btn primary','sale'):''):''
+ const title=heading('ورديات الخزنة',active?'الوردية المفتوحة على هذا الجهاز · '+esc(active.operator)+' · '+time(active.time):'ابدأ الوردية بتسجيل النقدية الموجودة في الدرج',tools)
+ const live=s?tillTiles(s)+panel('حركات الوردية الحالية',pill('مفتوحة','green'),tillRows(s)):
+ `<section class="card tillIntro"><span class="badge blue">${icon('banknote',28)}</span><div><h2>${active?'الدرج مرتبط بموظف آخر':'لا توجد وردية مفتوحة على هذا الجهاز'}</h2>
+ <p>${active?'اطلب من الموظف أو المدير إغلاق الوردية أولًا.':'بعد الفتح تُحسب المقبوضات والمدفوعات تلقائيًا حتى إغلاق الوردية.'}</p></div></section>`
+ return title+live+panel('سجل الورديات',pill(list.length),table(['الموظف','بداية الوردية','الحالة','المتوقع','الفعلي','الفرق',''],list.map(x=>[
+ esc(x.operator),day(x.time)+' · '+time(x.time),x.close?pill('مغلقة','blue'):pill('مفتوحة','green'),cash(x.expected),x.close?cash(x.close.amount):'—',x.close?pill(cash(x.difference),x.difference?'orange':'green'):'—',btn('tillReport','التفاصيل','eye','link',x.id)])),'history')
+}
+function tillRows(s){
+ return table(['الحركة','رقم العملية','الوقت','تأثيرها على الدرج'],[...s.rows].reverse().map(r=>[labelOf(r),btn('receipt','#'+esc(short(r.id)),'','link',r.id),time(r.time),pill(cash(r.cash),r.cash>=0?'green':'red')]))
+}
+function openTill(){
+ if(currentShift())throw Error('فيه وردية مفتوحة على الجهاز. راجع شاشة الورديات')
+ dialog('فتح وردية جديدة',`<p>${esc(operator()?.name||m.shop.owner)} · ${today()}</p>${number('عهدة بداية الوردية بالجنيه','amount',0)}
+ <p class="hint">كل حركة نقدية على هذا الجهاز هتتحسب ضمن الوردية.</p>`,'openTill','فتح الوردية')
+}
+function closeTill(id){
+ const s=id?m.shifts.get(id):currentShift()
+ if(id&&!admin())throw Error('الأدمن فقط')
+ if(!s||!has('allShifts')&&!ownShift())throw Error('لا توجد وردية تخصك على هذا الجهاز')
+ dialog('إغلاق الوردية',`<input type="hidden" name="id" value="${esc(s.id)}"><input type="hidden" name="expected" value="${s.expected}">
+ <div class="stack"><div class="total">المتوقع بالدرج <b>${cash(s.expected)}</b></div>
+ ${number('النقدية الفعلية بعد العدّ','amount','')}
+ <div id="difference" class="hint"></div>
+ ${id?'<p class="hint">هذه الوردية على جهاز آخر. تأكد من مزامنة كل المبيعات قبل الإغلاق.</p>':''}${field(id?'سبب إغلاق وردية جهاز آخر':'ملاحظة (مطلوبة عند وجود فرق)','note')}</div>`,'closeTill','تأكيد الإغلاق')
+}
+function tillReport(id){
+ const s=m.shifts.get(id)
+ if(!s||!has('allShifts')&&s.actor!==session.actor)throw Error('الوردية غير متاحة')
+ dialog('تقرير وردية · '+esc(s.operator),`<p>${day(s.time)} · ${time(s.time)} ${s.close?'حتى '+day(s.close.time)+' · '+time(s.close.time):'· مفتوحة'}</p>
+ <div class="stack tillSummary">${[['عهدة البداية',s.amount],['المقبوضات',s.received],['المدفوعات',s.spent],['المتوقع',s.expected],...(s.close?[['الفعلي',s.close.amount],['الفرق',s.difference]]:[])].map(([t,n])=>`<div><span>${t}</span><b>${cash(n)}</b></div>`).join('')}</div>
+ ${s.rows.some(r=>m.issues.has(r.id))?`<div class="notice alert">${s.rows.filter(r=>m.issues.has(r.id)).length} حركة ضمن الوردية تحتاج مراجعة ${admin()?btn('conflicts','مراجعة','','link'):''}</div>`:''}
+  ${s.close?`<p>أغلقها ${esc(s.close.operator)} · ${esc(s.close.note)}</p>`:''}${tillRows(s)}
+ <div class="actions">${!s.close&&s.device!==db.state.device&&admin()?btn('remoteTill','إغلاق وردية جهاز آخر','','btn ghost',id):''}${btn('print','طباعة','printer','btn primary')}</div>`)
+}
+
+// Return receipts keep their source invoice, signed quantities and real cash split.
+function canReturn(r){
+ return r.returned?.some((n,i)=>n<stockQty(r.lines[i]))
+}
+function returnPage(){
+ return heading('المرتجعات','اختر فاتورة بيع أو شراء لإرجاع كل الأصناف أو بعضها')+
+ `<section class="card"><div class="pad tools">${finder('رقم الفاتورة أو اسم الصنف أو الحساب')}<select id="filter">${options([['','كل الفواتير'],...(has('saleReturn')?[['sale','بيع']]:[]),...(has('buyReturn')?[['buy','شراء']]:[])],filter)}</select></div>
+ <div id="results">${returnTable()}</div></section>`+
+ panel('سجل المرتجعات','',invoiceTable(m.journal.filter(r=>r.type==='refund'&&has(r.kind+'Return'))))
+}
+function returnTable(){
+ const q=query.trim().toLowerCase().replace(/^#/,'')
+ const rows=m.journal.filter(r=>r.returned&&mayReturn(r)&&(!filter||filter===r.type)&&[r.id,personName(r),...r.lines.map(l=>l.name)].some(v=>v.toLowerCase().includes(q)))
+ return table(['الفاتورة','النوع','الحساب','التاريخ','القيمة الأصلية',''],rows.slice(0,100).map(r=>[btn('receipt','#'+esc(short(r.id)),'','link',r.id),labelOf(r),personName(r),r.date,cash(r.sum),canReturn(r)?btn('refund','إرجاع','rotate-ccw','link',r.id):pill('مرتجع بالكامل','red')]))+(rows.length>100?'<p class="pad">تظهر أحدث ١٠٠ نتيجة. حدّد البحث للوصول للأقدم.</p>':'')
+}
+function refundForm(id){
+ const r=m.invoices.get(id)
+ if(!mayReturn(r)||!canReturn(r))throw Error('لا توجد كمية متاحة للإرجاع')
+ dialog('مرتجع '+labelOf(r)+' · #'+esc(short(id)),`<input type="hidden" name="id" value="${esc(id)}">
+ <div class="refundHead"><strong>${personName(r)}</strong>${btn('allBack','إرجاع الكل','rotate-ccw','link')}</div>
+ ${r.lines.map((l,i)=>{
+  const left=stockQty(l)-r.returned[i]
+  const byPiece=l.packSize&&left%(l.packSize*1000)!==0
+  const factor=byPiece?1:l.packSize||1
+  return !left?'':`<div class="refundLine"><div><b>${esc(l.name)}</b><small>متاح للإرجاع ${quantityLabel(left,l.baseUnit||l.unit)} · ${cash(l.price)} / ${esc(unitName(l.unit))}${l.packSize?' × '+l.packSize:''}</small></div>
+  ${l.packSize?`<select aria-label="وحدة المرتجع" data-refund-unit="${i}">${options([[l.packSize,'كرتونة'],[1,unitName(l.baseUnit)]],factor)}</select>`:''}
+  <input type="number" aria-label="كمية المرتجع" min="0" max="${Math.floor(left/factor)/1000}" step="${l.packSize||!fractional(l.unit)?1:'.001'}" data-left="${left}" data-factor="${factor}" data-original="${r.returned[i]}" data-index="${i}" value="0" required></div>`
+ }).join('')}
+ <div class="pad"></div>${currentShift()?'<p class="hint">ستُسجّل الحركة النقدية في وردية '+esc(currentShift().operator)+'</p>':''}${field('سبب الإرجاع','reason','','text','required')}
+ <div id="quote" class="notice">حدّد الكمية المطلوبة للإرجاع</div>`,'refund','تأكيد المرتجع')
+}
+function quoteFrom(form){
+ const items=[...form.querySelectorAll('[data-index]')].map(el=>({
+  index:+el.dataset.index,before:+el.dataset.original,qty:Math.round(el.value*1000)*Number(el.dataset.factor),
+  ...(el.dataset.factor==='1'&&el.closest('.refundLine').querySelector('select')?{pieces:true}:{})
+ })).filter(x=>x.qty)
+ const original=form.elements.id.value
+ const {source,amount,paid,credit}=refundQuote(m,original,items)
+ return {original,amount,paid,credit,items,sale:source.type==='sale'}
+}
+function previewRefund(){
+ const form=modal.querySelector('form')
+ try{
+  const q=quoteFrom(form)
+  $('#quote').innerHTML=`<div class="stack tillSummary"><div>قيمة المرتجع <b>${cash(q.amount)}</b></div><div>خصم من الدين <b>${cash(q.credit)}</b></div><div>${q.sale?'نردّ للعميل نقدًا':'نستلم من المورد نقدًا'} <b>${cash(q.paid)}</b></div></div>`
+  form.dataset.paid=q.paid
+ }catch(err){$('#quote').textContent=err.message}
+}

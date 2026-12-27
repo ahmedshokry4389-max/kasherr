@@ -1,0 +1,4 @@
+{$DOMAIN} {
+  encode gzip
+  reverse_proxy store:4173
+}

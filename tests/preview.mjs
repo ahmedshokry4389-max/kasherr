@@ -1,0 +1,20 @@
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url)
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright')
+const browser=await chromium.launch({channel:'msedge',headless:true})
+try{
+const page=await browser.newPage({viewport:{width:1440,height:960}})
+page.on('console',msg=>console.log(msg.text()))
+page.on('pageerror',e=>console.log(e))
+await page.goto('http://127.0.0.1:4173')
+await page.waitForTimeout(650)
+await page.evaluate(()=>document.fonts.ready)
+console.log((await page.locator('body').innerText()).slice(0,600))
+await page.screenshot({path:'desktop.png'})
+await page.setViewportSize({width:390,height:844})
+await page.waitForTimeout(350); await page.screenshot({path:'mobile.png'})
+await page.setViewportSize({width:1280,height:800})
+await page.locator('.module[data-id=sale]').click({timeout:3000})
+await page.locator('.pick').first().click()
+await page.screenshot({path:'pos.png'})
+}finally{await browser.close()}

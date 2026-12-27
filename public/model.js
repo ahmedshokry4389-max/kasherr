@@ -1,0 +1,483 @@
+import {validAccess,isAdmin,can,canManage,requiredRight} from './access.js'
+// Prices are in piastres and quantities in thousandths of a unit.
+export const uid=()=>crypto.randomUUID()
+export const lineTotal=(price,qty)=>Math.round(price*qty/1000)
+export const total=lines=>lines.reduce((n,l)=>n+lineTotal(l.price,l.qty),0)
+// A line snapshots its invoiced unit. Stock and returned quantities use the
+// base unit, so later edits to the product cannot change invoice history.
+export const stockQty=l=>l.qty*(l.packSize??1)
+export const fractional=unit=>/^(كجم|كيلو( جرام|جرام)?|كغ|جرام|جم|غرام|لتر|مل|متر|سم|طن|kg|g|l|ml|m)$/i.test(unit.trim())
+export const validQty=(unit,n)=>n%1000===0||fractional(unit)
+export const validDate=v=>!v||typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v
+export const unitPrice=(p,carton,sale,wholesale=false)=>sale&&wholesale?
+  (carton?p.packWholesale:p.wholesale):carton?
+  (sale?p.packPrice??p.price*p.packSize:p.packCost??p.cost*p.packSize):
+  (sale?p.price:p.cost)
+export function invoiceLine(p,carton,sale,qty=1000,wholesale=false){
+  if(carton&&!p.packSize)throw Error('حدّد عدد القطع في الكرتونة للصنف أولًا')
+  const price=unitPrice(p,carton,sale,wholesale)
+  if(price==null)throw Error('سجّل سعر الجملة لهذه الوحدة في بيانات الصنف أولًا')
+  return {key:p.key,name:p.name,qty,unit:carton?'كرتونة':p.unit,
+    price,...(sale?{priceRev:p.id,wholesale}:{}),cost:unitPrice(p,carton,false),
+    ...(carton?{packSize:p.packSize,baseUnit:p.unit}:{})}
+}
+export function fitsStock(goods,lines){
+  const used=new Map()
+  for(const l of lines){
+    const sum=(used.get(l.key)||0)+stockQty(l)
+    if(!goods.has(l.key)||sum>goods.get(l.key).stock)return false
+    used.set(l.key,sum)
+  }
+  return true
+}
+export const day=time=>{
+  const d=new Date(time)
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+}
+export const stamp=(type,data)=>({v:2,...data,type,id:uid(),time:Date.now()})
+export const cashTypes=['sale','buy','payment','expense','refund']
+const str=x=>typeof x==='string'&&x.trim().length>0&&x.length<=150
+const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e12
+const packSize=n=>Number.isSafeInteger(n)&&n>=2&&n<=1000000
+function validPackaging(p){
+  if(p.wholesale!=null&&!num(p.wholesale)||p.packWholesale!=null&&!num(p.packWholesale)||!validDate(p.expiry))return false
+  if(p.packSize===undefined)return p.packWholesale==null&&p.packPrice==null&&p.packCost==null&&!p.packCode
+  return packSize(p.packSize)&&p.unit!=='كرتونة'&&
+    (p.packCode===undefined||typeof p.packCode==='string'&&p.packCode.length<=100&&(!p.packCode||p.packCode!==p.code))&&
+    num(unitPrice(p,true,true))&&num(unitPrice(p,true,false))
+}
+function validLine(l){
+  if(!l||!str(l.key)||!str(l.name)||!str(l.unit)||!num(l.qty)||!l.qty||!num(l.price)||!num(l.cost))return false
+  if(l.wholesale!==undefined&&typeof l.wholesale!=='boolean'||!validDate(l.expiry)||l.priceRev!==undefined&&!str(l.priceRev))return false
+  if(l.packSize===undefined)return true
+  return packSize(l.packSize)&&l.unit==='كرتونة'&&str(l.baseUnit)&&l.qty%1000===0&&num(stockQty(l))
+}
+const array=a=>Array.isArray(a)&&a.length>0&&a.length<=500
+const encoded=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-zA-Z0-9+/]+=*$/.test(v)
+function authFields(auth){
+  return encoded(auth?.pub,124)&&encoded(auth.iv,16)&&encoded(auth.salt,24)&&typeof auth.sealed==='string'&&auth.sealed.length>=160&&auth.sealed.length<=512
+}
+export function valid(e){
+  if(!e||!str(e.id)||!Number.isSafeInteger(e.time)||e.time<=0||e.time>=8640000000000000)return false
+  if(e.actor!==undefined&&(!str(e.actor)||!encoded(e.signature,88)))return false
+  if(e.shift!==undefined&&!str(e.shift)||e.device!==undefined&&!str(e.device))return false
+  switch(e.type){
+    case 'staff':return str(e.key)&&str(e.name)&&validAccess(e)&&typeof e.active==='boolean'&&
+      authFields(e.auth)
+    case 'recovery':return str(e.actor)&&authFields(e.auth)
+    case 'recover':return str(e.actor)&&str(e.rev)&&authFields(e.auth)
+    case 'device':return str(e.actor)&&str(e.key)&&typeof e.blocked==='boolean'
+    case 'resolve':return str(e.key)
+    case 'waste':return str(e.key)&&num(e.qty)&&e.qty>0&&str(e.reason)&&validDate(e.expiry)&&['تالف','هالك'].includes(e.kind)
+    case 'open':return str(e.device)&&num(e.amount)
+    case 'close':return str(e.device)&&str(e.shift)&&num(e.amount)&&typeof e.note==='string'&&e.note.length<=150
+    case 'refund':return str(e.original)&&str(e.reason)&&array(e.items)&&e.items.every(l=>l&&num(l.index)&&num(l.qty)&&l.qty>0&&num(l.before))&&num(e.amount)&&num(e.paid)&&e.paid<=e.amount
+    case 'shop':return str(e.name)&&str(e.owner)
+    case 'product':return str(e.key)&&str(e.name)&&str(e.unit)&&str(e.category)&&
+      (e.v!==2||/\p{L}/u.test(e.unit)&&validQty(e.unit,e.open)&&validQty(e.unit,e.min))&&
+      typeof e.code==='string'&&e.code.length<=100&&[e.price,e.cost,e.min,e.open].every(num)&&validPackaging(e)
+    case 'party':return str(e.key)&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=100&&['customer','supplier'].includes(e.kind)
+    case 'sale':case 'buy':
+      return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v!==2||validQty(l.unit,l.qty)))&&
+        num(total(e.lines))&&num(e.paid)&&e.paid<=total(e.lines)&&(str(e.party)||e.party===''&&e.paid===total(e.lines))
+    case 'count':return str(e.key)&&Number.isSafeInteger(e.before)&&num(Math.abs(e.before))&&num(e.after)
+    case 'payment':return str(e.party)&&num(e.amount)&&e.amount>0
+    case 'expense':return str(e.name)&&num(e.amount)&&e.amount>0
+    default:return false
+  }
+}
+function ensure(ok,reason){
+  if(!ok)throw Error(reason)
+}
+export function authorize(m,e,verify){
+  const first=m.staff.size===0
+  if(first&&e.type!=='staff'){
+    ensure(e.actor===undefined,'الحساب غير موجود')
+    return
+  }
+  const actor=first?e:m.staff.get(e.actor)
+  ensure(actor?.active&&actor.key===e.actor,'الحساب غير نشط أو الحركة غير موقعة')
+  if(e.type==='recover'||e.type==='recovery'){
+    ensure(actor.role==='manager','الاسترجاع للأدمن الرئيسي فقط')
+    if(e.type==='recover'){
+      ensure(m.recovery&&e.rev===m.recovery.id,'رمز الاسترجاع غير صالح أو تم استخدامه')
+      if(verify)verify(e,m.recovery.auth.pub)
+      return
+    }
+  }
+  if(verify)verify(e,actor.auth.pub)
+  if(isAdmin(actor))return
+  const right=requiredRight(m,e)
+  ensure(right&&can(actor,right),'لا تملك صلاحية تنفيذ هذه الحركة')
+  if(e.type==='sale'){
+    ensure(e.shift,'افتح وردية قبل البيع')
+    ensure(e.paid===total(e.lines)||can(actor,'credit'),'البيع الآجل غير مسموح لهذا الحساب')
+    ensure(e.lines.every(l=>{
+      const p=m.goods.get(l.key)
+      const matches=x=>x&&x.key===p.key&&(!l.packSize||l.packSize===x.packSize&&l.baseUnit===x.unit)&&
+        (can(actor,'price')||unitPrice(x,!!l.packSize,true,l.wholesale)===l.price)
+      return p&&(matches(p)||matches(m.versions.get(l.priceRev)))
+    }),'سعر البيع أو التعبئة تغيّر. راجع الفاتورة مع المدير')
+  }
+}
+function saveStaff(m,e){
+  const previous=m.staff.get(e.key)
+  ensure(validAccess(e),'راجع صلاحيات الموظف')
+  if(!m.staff.size)ensure(e.role==='manager'&&e.active,'أنشئ حساب المدير أولًا')
+  else{
+    const actor=m.staff.get(e.actor)
+    ensure(canManage(actor,previous),'لا يمكنك إدارة هذا الحساب')
+    if(e.role==='manager'||previous?.role==='manager'){
+      ensure(previous?.role==='manager'&&e.role==='manager'&&e.active&&e.actor===e.key,'لا يمكن تغيير صلاحية الأدمن الرئيسي أو إيقافه')
+    }
+    if(e.role==='admin'&&actor.role!=='manager')ensure(e.key===actor.key&&e.active,'ترقية الموظفين للمالك فقط')
+    if(e.key===actor.key)ensure(e.active&&previous.role===e.role,'لا يمكنك إيقاف نفسك أو تغيير دورك')
+    if(e.rev!==undefined||previous?.rev!==undefined){
+      ensure(e.rev===(previous?.id||''),'تغير الحساب من جهاز آخر. راجع الصلاحيات وأعد المحاولة')
+    }
+  }
+  ensure(![...m.staff.values()].some(u=>u.key!==e.key&&u.name.trim().toLowerCase()===e.name.trim().toLowerCase()),'الاسم مستخدم بالفعل')
+  m.staff.set(e.key,e)
+}
+
+// Refund the difference of rounded running totals to avoid fractional-cent drift.
+export function refundQuote(m,original,items){
+  const source=m.invoices.get(original)
+  ensure(source,'الفاتورة الأصلية غير موجودة')
+  ensure(array(items),'اختر كمية واحدة على الأقل')
+  const seen=new Set()
+  let amount=0,profit=0
+  const lines=items.map(({index,qty,before,pieces})=>{
+    const l=source.lines[index]
+    ensure(l&&!seen.has(index)&&num(qty)&&qty>0,'راجع كميات المرتجع')
+    seen.add(index)
+    ensure(before===source.returned[index]&&before+qty<=stockQty(l),'الكمية تتجاوز المتاح أو سبق إرجاعها')
+    const factor=l.packSize??1
+    if(l.packSize)ensure(qty%1000===0&&(pieces===true||qty%(factor*1000)===0),'أدخل عددًا صحيحًا من القطع أو الكراتين')
+    const diff=price=>Math.round(price*(before+qty)/(factor*1000))-Math.round(price*before/(factor*1000))
+    const value=diff(l.price)
+    amount+=value
+    if(source.v===2)ensure(validQty(l.baseUnit||l.unit,qty),'أدخل عددًا صحيحًا من القطع')
+    const allocations=sliceLots(l.allocations||[],before,qty)
+    const costValue=source.v===2?valueOf(allocations):diff(l.cost)
+    if(source.type==='sale')profit+=costValue-value
+    const trace={costValue,allocations}
+    if(l.packSize&&pieces){
+      return {...trace,key:l.key,name:l.name,unit:l.baseUnit,qty,value,price:Math.round(l.price/factor),fromPack:factor}
+    }
+    return {...l,...trace,qty:qty/factor,value}
+  })
+  const balance=m.people.get(source.party)?.balance||0
+  const credit=Math.max(0,Math.min(amount,balance,source.sum-source.paid-source.credited))
+  return {source,lines,amount,profit,paid:amount-credit,credit}
+}
+export const activeShift=(m,device)=>m.active.get(device)
+function getShift(m,e){
+  const shift=m.shifts.get(e.shift)
+  const remote=e.type==='close'&&e.remote===true&&str(e.note)&&(!m.staff.size||isAdmin(m.staff.get(e.actor)))
+  ensure(shift&&!shift.close&&(shift.device===e.device||remote),'الوردية مغلقة أو تتبع جهازًا آخر')
+  const actor=m.staff.get(e.actor)
+  ensure(shift.actor===e.actor||(e.type==='close'&&can(actor,'allShifts'))||(e.type==='refund'&&isAdmin(actor)),'الوردية تخص موظفًا آخر')
+  return shift
+}
+// Track physical lots separately from the product's last purchase quote.
+// Keep whole piastres per lot. Rounding differences stay in the unsold balance.
+const lotOrder=(a,b)=>(a.expiry||'9999-12-31').localeCompare(b.expiry||'9999-12-31')
+function receive(p,lot){
+  if(!lot.qty)return
+  const deficit=Math.min(lot.qty,Math.max(0,-p.stock))
+  p.stock+=lot.qty
+  if(deficit===lot.qty)return
+  const qty=lot.qty-deficit,value=Math.round(lot.value*qty/lot.qty)
+  const found=p.lots.find(x=>x.source===lot.source&&x.expiry===lot.expiry)
+  if(found){found.qty+=qty;found.value+=value}
+  else{p.lots.push({...lot,qty,value});p.lots.sort(lotOrder)}
+}
+function take(p,n,prefer){
+  const parts=[]
+  const order=prefer?[...p.lots.filter(prefer),...p.lots.filter(x=>!prefer(x))]:p.lots
+  for(const lot of order){
+    if(!n)break
+    const qty=Math.min(n,lot.qty),value=Math.round(lot.value*qty/lot.qty)
+    parts.push({...lot,qty,value})
+    n-=qty;lot.qty-=qty;lot.value-=value;p.stock-=qty
+  }
+  p.lots=p.lots.filter(x=>x.qty)
+  if(n){
+    parts.push({qty:n,value:lineTotal(p.cost,n),expiry:'',source:p.id})
+    p.stock-=n
+  }
+  return parts
+}
+function sliceLots(lots,start,qty){
+  const parts=[]
+  for(const l of lots){
+    if(start>=l.qty){start-=l.qty;continue}
+    const n=Math.min(l.qty-start,qty)
+    const value=Math.round(l.value*(start+n)/l.qty)-Math.round(l.value*start/l.qty)
+    parts.push({...l,qty:n,value})
+    qty-=n;start=0
+    if(!qty)break
+  }
+  return parts
+}
+const valueOf=lots=>lots.reduce((sum,x)=>sum+x.value,0)
+function issue(m,e,reason){
+  const item=m.issues.get(e.id)||{id:e.id,type:e.type,time:e.time,device:e.device,operator:m.staff.get(e.actor)?.name||m.shop.owner,reasons:[]}
+  if(!item.reasons.includes(reason))item.reasons.push(reason)
+  m.issues.set(e.id,item)
+}
+function audit(m,e,subject,changes){
+  if(changes.length)m.audit.push({id:e.id,time:e.time,device:e.device,operator:m.staff.get(e.actor)?.name||m.shop.owner,subject,changes})
+}
+function diff(old,next,keys){
+  return keys.filter(k=>JSON.stringify(old?.[k]??'')!==JSON.stringify(next[k]??'')).map(k=>[k,old?.[k],next[k]])
+}
+function product(m,e){
+  const prev=m.goods.get(e.key)
+  const p={...e,stock:prev?.stock??0,lots:prev?.lots||[]}
+  if(prev?.stock&&prev.unit!==e.unit&&e.v===2&&/\p{L}/u.test(prev.unit))throw Error('لا يمكن تغيير وحدة صنف له رصيد. أنشئ صنفًا جديدًا بالوحدة المطلوبة')
+  for(const k of ['code','packCode']){
+    if(prev?.[k])m.codes.delete(prev[k])
+    if(p[k]&&m.codes.has(p[k])){
+      issue(m,e,'الباركود '+p[k]+' مستخدم. أعد تعيينه للصنف '+p.name)
+      p[k]=''
+    }
+  }
+  for(const c of [p.code,p.packCode])if(c)m.codes.set(c,p.key)
+  if(!prev)receive(p,{qty:e.open,value:lineTotal(e.cost,e.open),expiry:e.expiry||'',source:e.id})
+  else{
+    if(prev.cost!==p.cost)for(const l of p.lots)l.value=lineTotal(p.cost,l.qty)
+    if(e.expiry!==undefined&&prev.expiry!==e.expiry)for(const l of p.lots)if(l.source===prev.opening)l.expiry=e.expiry||''
+    p.lots.sort(lotOrder)
+  }
+  p.opening=prev?.opening||e.id
+  audit(m,e,p.name,diff(prev,p,['name','code','category','unit','cost','price','wholesale','packSize','packCode','packCost','packPrice','packWholesale','min','expiry']))
+  m.goods.set(e.key,p)
+  m.versions.set(e.id,e)
+}
+function member(m,e){
+  const prev=m.staff.get(e.key)
+  saveStaff(m,e)
+  const changes=diff(prev,e,['name','active','role','permissions'])
+  if(prev&&prev.auth.pub!==e.auth.pub)changes.push(['password',null,'تغيير كلمة المرور'])
+  audit(m,e,e.name,changes)
+}
+function adjust(person,amount){
+  const net=person.balance-(person.advance||0)+amount
+  person.balance=Math.max(0,net)
+  person.advance=Math.max(0,-net)
+}
+function apply(m,e,verify){
+  authorize(m,e,verify)
+  const {goods,people,staff,shifts,active}=m
+  const operator=staff.get(e.actor)?.name||m.shop.owner
+  switch(e.type){
+    case 'staff':return member(m,e)
+    case 'recovery':
+      ensure(m.staff.get(e.actor)?.role==='manager','الأدمن الرئيسي فقط')
+      m.recovery=e
+      return audit(m,e,operator,[['recovery',null,'إصدار رمز استرجاع']])
+    case 'recover':{
+      const prev=staff.get(e.actor)
+      ensure(prev?.role==='manager'&&m.recovery,'رمز غير صالح')
+      staff.set(e.actor,{...prev,auth:e.auth,id:e.id,rev:prev.id})
+      m.recovery=null
+      return audit(m,e,operator,[['password',null,'استرجاع الحساب وإبطال الرمز']])
+    }
+    case 'device':
+      ensure(isAdmin(staff.get(e.actor))&&e.key!==e.device,'لا يمكن فصل جهازك الحالي')
+      if(e.blocked)m.blocked.add(e.key)
+      else m.blocked.delete(e.key)
+      return audit(m,e,e.key,[['device',null,e.blocked?'فصل جهاز':'السماح بالربط']])
+    case 'resolve':
+      m.issues.delete(e.key)
+      m.reviewed.add(e.key)
+      return audit(m,e,e.key,[['resolve',null,'تمت مراجعة الحركة']])
+    case 'shop':
+      audit(m,e,e.name,diff(m.shop,e,['name','owner']))
+      m.shop=e;return
+    case 'product':return product(m,e)
+    case 'party':
+      ensure(!people.has(e.key)||people.get(e.key).kind===e.kind,'نوع الحساب لا يمكن تغييره')
+      audit(m,e,e.name,diff(people.get(e.key),e,['name','phone']))
+      people.set(e.key,{...e,balance:people.get(e.key)?.balance??0,advance:people.get(e.key)?.advance??0});return
+    case 'open':{
+      ensure(!active.has(e.device),'هناك وردية مفتوحة بالفعل على هذا الجهاز')
+      const shift={...e,operator,received:0,spent:0,expected:e.amount,rows:[]}
+      shifts.set(e.id,shift)
+      active.set(e.device,shift)
+      return
+    }
+    case 'close':{
+      const shift=getShift(m,e)
+      if(e.remote)ensure(e.expected===shift.expected,'تغيّر رصيد الوردية، راجع الإغلاق من جديد')
+      shift.close={...e,operator}
+      shift.difference=e.amount-shift.expected
+      active.delete(shift.device)
+      if(e.remote)audit(m,e,shift.operator,[['close',shift.device,e.note]])
+      return
+    }
+  }
+  if(cashTypes.includes(e.type)&&e.device&&active.has(e.device))ensure(e.shift,'اربط الحركة بالوردية المفتوحة')
+  const shift=e.shift?getShift(m,e):null
+  const row={v:e.v,device:e.device,id:e.id,time:e.time,type:e.type,actor:e.actor,operator,shift:e.shift,date:day(e.time),sum:0,profit:0,cash:0}
+  if(e.type==='sale'||e.type==='buy'){
+    const sale=e.type==='sale'
+    const person=people.get(e.party)
+    ensure(!e.party||person?.kind===(sale?'customer':'supplier'),'الحساب غير مناسب للفاتورة')
+    ensure(e.lines.every(l=>goods.has(l.key)),'الصنف غير موجود')
+    Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum:total(e.lines),cash:sale?e.paid:-e.paid,returned:e.lines.map(()=>0),credited:0})
+    const purchases=new Map()
+    for(const l of row.lines){
+      const p=goods.get(l.key)
+      const qty=stockQty(l),value=lineTotal(l.price,l.qty)
+      if(sale){
+        if(l.priceRev&&l.priceRev!==p.id&&(unitPrice(p,!!l.packSize,true,l.wholesale)!==l.price||l.packSize&&l.packSize!==p.packSize))
+          issue(m,e,'تم تسجيل البيع بسعر أو تعبئة سابقة للصنف '+p.name)
+        const base=m.versions.get(l.priceRev)||p
+        const expected=unitPrice(base,!!l.packSize,true,l.wholesale)
+        if(expected!==l.price)audit(m,e,p.name,[['override',expected,l.price]])
+        l.allocations=take(p,qty)
+        l.costValue=e.v===2?valueOf(l.allocations):lineTotal(l.cost,l.qty)
+        row.profit+=value-l.costValue
+        if(p.stock<0)issue(m,e,'تجاوز البيع الرصيد المتاح للصنف '+p.name+'، راجع الجرد')
+      }else{
+        const lot={qty,value,source:e.id,expiry:l.expiry||''}
+        l.allocations=[lot]
+        receive(p,lot)
+        const entry=purchases.get(l.key)||{value:0,qty:0,packed:false}
+        entry.value+=value;entry.qty+=qty;entry.packed||=!!l.packSize
+        purchases.set(l.key,entry)
+      }
+    }
+    for(const [key,buy] of purchases){
+      const p=goods.get(key),old={cost:p.cost,packCost:p.packCost}
+      p.cost=Math.round(buy.value*1000/buy.qty)
+      if(p.packSize&&buy.packed)p.packCost=Math.round(buy.value*1000*p.packSize/buy.qty)
+      else delete p.packCost
+      audit(m,e,p.name,diff(old,p,['cost','packCost']))
+    }
+    if(person)adjust(person,row.sum-row.paid)
+    m.invoices.set(e.id,row)
+  }
+  if(e.type==='refund'){
+    const {source,lines,profit,amount}=refundQuote(m,e.original,e.items)
+    const credit=amount-e.paid
+    ensure(e.amount===amount&&credit<=source.sum-source.paid-source.credited,'قيمة المرتجع غير متوافقة مع الأصل')
+    const sale=source.type==='sale'
+    Object.assign(row,{original:e.original,reason:e.reason,kind:source.type,lines,party:source.party,profit,sum:amount,paid:e.paid,cash:sale?-e.paid:e.paid})
+    for(const l of lines){
+      const p=goods.get(l.key)
+      if(sale)for(const lot of l.allocations)receive(p,lot)
+      else{
+        const removed=take(p,stockQty(l),x=>x.source===source.id&&x.expiry===(l.expiry||''))
+        if(removed.some(x=>x.source!==source.id))issue(m,e,'مرتجع من رصيد بديل للصنف '+p.name)
+        if(p.stock<0)issue(m,e,'رصيد سالب بعد المرتجع للصنف '+p.name)
+        if(e.v===2&&p.stock>0){
+          const old={cost:p.cost,packCost:p.packCost}
+          const value=valueOf(p.lots)
+          p.cost=Math.round(value*1000/p.stock)
+          if(p.packSize)p.packCost=Math.round(value*1000*p.packSize/p.stock)
+          audit(m,e,p.name,diff(old,p,['cost','packCost']))
+        }
+      }
+    }
+    for(const item of e.items)source.returned[item.index]+=item.qty
+    source.credited+=credit
+    if(source.party){
+      const person=people.get(source.party)
+      adjust(person,-credit)
+      if(credit&&person.advance)issue(m,e,'رصيد دائن بعد المرتجع لحساب '+person.name+'، راجع المدفوعات')
+    }
+  }
+  if(e.type==='count'){
+    ensure(goods.has(e.key),'الصنف غير موجود')
+    const p=goods.get(e.key)
+    if(e.v===2)ensure(validQty(p.unit,e.after),'الجرد يتطلب عددًا صحيحًا لهذه الوحدة')
+    if(p.stock!==e.before){
+      issue(m,e,'لم تُطبّق تسوية '+p.name+' لأن الرصيد تغيّر من '+e.before/1000+' إلى '+p.stock/1000+'، أعد الجرد')
+      return
+    }
+    const n=e.after-e.before
+    if(n>0)receive(p,{qty:n,value:lineTotal(p.cost,n),source:e.id,expiry:''})
+    if(n<0)take(p,-n)
+    audit(m,e,p.name,[['stock',e.before/1000,e.after/1000]])
+    Object.assign(row,{key:e.key,before:e.before,after:e.after})
+  }
+  if(e.type==='waste'){
+    const p=goods.get(e.key)
+    ensure(p&&validQty(p.unit,e.qty),'راجع كمية التالف ووحدة المخزون')
+    const match=l=>l.expiry===(e.expiry||'')
+    if(p.lots.filter(match).reduce((s,l)=>s+l.qty,0)<e.qty){
+      issue(m,e,'لم يُخصم '+e.kind+' من '+p.name+' لتغيّر رصيد الدفعة. راجع الجرد')
+      return
+    }
+    const cost=valueOf(take(p,e.qty,match))
+    Object.assign(row,{key:p.key,name:p.name,qty:e.qty,unit:p.unit,reason:e.reason,kind:e.kind,expiry:e.expiry,sum:cost,profit:-cost})
+    audit(m,e,p.name,[['waste',e.qty/1000,e.kind+' · '+e.reason]])
+  }
+  if(e.type==='payment'){
+    const person=people.get(e.party)
+    ensure(person,'الحساب غير موجود')
+    const extra=e.amount-person.balance
+    adjust(person,-e.amount)
+    if(extra>0)issue(m,e,'دفعة زائدة لحساب '+person.name+' بقيمة '+(extra/100).toFixed(2)+' ج.م. حُفظت كرصيد دائن، طابقها مع الخزنة')
+    Object.assign(row,{party:e.party,sum:e.amount,cash:person.kind==='customer'?e.amount:-e.amount})
+  }
+  if(e.type==='expense')Object.assign(row,{name:e.name,sum:e.amount,cash:-e.amount,profit:-e.amount})
+  if(shift){
+    shift.rows.push(row)
+    shift.expected+=row.cash
+    if(row.cash>0)shift.received+=row.cash
+    else shift.spent-=row.cash
+  }
+  m.journal.push(row)
+}
+
+// Replay in server order. Pending conflicts are visible to the manager without
+// corrupting the authoritative balances or stopping unrelated tills.
+export function project(events,{verify,allowConflicts=false}={}){
+  const m={versions:new Map(),issues:new Map(),reviewed:new Set(),codes:new Map(),blocked:new Set(),audit:[],shop:{name:'متجري',owner:'المدير'},goods:new Map(),people:new Map(),journal:[],staff:new Map(),shifts:new Map(),active:new Map(),invoices:new Map(),conflicts:[]}
+  for(const e of events){
+    try{apply(m,e,verify)}
+    catch(error){
+      if(!allowConflicts){error.eventId=e.id;throw error}
+      m.conflicts.push({event:e,reason:error.message})
+    }
+  }
+  m.journal.sort((a,b)=>b.time-a.time)
+  return reindex(m)
+}
+function reindex(m){
+  m.products=[...m.goods.values()]
+  m.parties=[...m.people.values()]
+  m.low=m.products.filter(p=>p.stock<=p.min).sort((a,b)=>a.stock-b.stock)
+  return m
+}
+export function appendEvent(m,e,verify){
+  const n=m.journal.length
+  try{apply(m,e,verify)}
+  catch(error){error.eventId=e.id;throw error}
+  if(m.journal.length>n){
+    const row=m.journal.pop()
+    let lo=0,hi=n
+    while(lo<hi){
+      const i=(lo+hi)>>>1
+      if(m.journal[i].time>=row.time)lo=i+1
+      else hi=i
+    }
+    m.journal.splice(lo,0,row)
+  }
+  if(['sale','buy','count','waste','refund','party','product'].includes(e.type))reindex(m)
+  return m
+}
+export function stats(rows){
+  const out={sale:0,buy:0,profit:0,expense:0}
+  for(const r of rows){
+    if(r.type==='refund')out[r.kind]-=r.sum
+    else if(Object.hasOwn(out,r.type))out[r.type]+=r.sum
+    out.profit+=r.profit
+  }
+  return out
+}

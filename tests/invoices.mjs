@@ -1,0 +1,139 @@
+import {createRequire} from 'node:module'
+import {once} from 'node:events'
+import {randomUUID} from 'node:crypto'
+import {mkdirSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import assert from 'node:assert/strict'
+import {makeServer} from '../server.js'
+
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright')
+const dir=mkdtempSync(join(tmpdir(),'baqala-invoice-'))
+const output=process.env.INVOICE_PREVIEW||dir
+mkdirSync(output,{recursive:true})
+const server=makeServer(dir,randomUUID()).listen(0,'127.0.0.1')
+await once(server,'listening')
+const browser=await chromium.launch({channel:'msedge',headless:true})
+const page=await browser.newPage({viewport:{width:1366,height:960}})
+page.setDefaultTimeout(12000)
+const errors=[]
+page.on('pageerror',e=>errors.push(e))
+const click=s=>page.locator(s).first().click()
+const button=a=>click('[data-a="'+a+'"]')
+const nav=id=>click('nav [data-id="'+id+'"]')
+const scan=async code=>{await page.fill('#query',code);await page.press('#query','Enter')}
+const submit=()=>click('#modal form button:not([type=button])')
+const paid=async amount=>{
+ await button('checkout')
+ if(amount!=null)await page.fill('#modal [name=paid]',amount)
+ await submit()
+ await page.waitForSelector('.receipt.invoice')
+}
+const close=()=>click('#modal .actions [data-a=close]')
+const headers=()=>page.locator('.invoiceItems th').allTextContents()
+async function pdf(name,options){
+ await page.evaluate(()=>document.fonts.ready.then(()=>true))
+ const title=await page.title()
+ const data=await page.pdf({path:join(output,name+'.pdf'),...options})
+ await page.waitForSelector('#invoicePrint',{state:'detached'})
+ assert.equal(await page.title(),title)
+ const n=data.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length
+ console.log(name,n,'page(s)')
+ return n
+}
+try{
+ await page.goto('http://127.0.0.1:'+server.address().port)
+ await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true))
+ await page.evaluate(()=>{
+   window.addEventListener('beforeprint',()=>{
+     const invoice=document.querySelector('#invoicePrint')
+     window.printCheck=[document.title,invoice?.querySelector('h2')?.textContent,invoice?.querySelectorAll('tbody tr').length,!!invoice?.querySelector('.actions')]
+   })
+ })
+ await nav('sale')
+ await scan('2004');await scan('2004')
+ await scan('2009');await scan('1010');await scan('1010');await scan('1005')
+ await page.selectOption('#partySelect',{index:1})
+ await paid('1000')
+ assert.equal(await page.innerText('.invoice h2'),'فاتورة')
+ assert.deepEqual(await headers(),['الصنف','الكمية','سعر الكرتونة','سعر القطعة','الإجمالي'])
+ const cells=await page.locator('.invoiceItems tbody tr').evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.innerText)))
+ assert.deepEqual(cells[0].slice(0,2),['أرز مصري ١ كجم','2 كرتونة'])
+ assert.deepEqual(cells[2].slice(0,2),['عصير مانجو','2 قطعة'])
+ assert.deepEqual(cells.map(r=>r.slice(2)),[['456.00','—','912.00'],['120.00','—','120.00'],['—','24.00','48.00'],['—','19.00','19.00']])
+ assert.deepEqual(await page.locator('.invoiceSummary bdi').allTextContents(),['1,000.00','99.00','1,099.00'])
+ assert.equal(await pdf('invoice',{format:'A4'}),1)
+ assert.deepEqual(await page.evaluate(()=>window.printCheck),['فاتورة','فاتورة',4,false])
+ for(const width of [80,58])assert.equal(await pdf('invoice-'+width,{width:width+'mm',height:'220mm'}),1)
+ await page.locator('#modal').screenshot({path:join(output,'screen.png')})
+ await page.setViewportSize({width:360,height:800})
+ await page.waitForTimeout(250)
+ assert.ok(await page.evaluate(()=>document.querySelector('#modal').scrollWidth<=document.querySelector('#modal').clientWidth))
+ await page.locator('#modal').screenshot({path:join(output,'mobile.png')})
+ await page.setViewportSize({width:1366,height:960})
+ await close()
+ await nav('buy')
+ await scan('2009')
+ await page.fill('[data-price]','83.25');await page.press('[data-price]','Tab')
+ await paid()
+ assert.deepEqual(await headers(),['الصنف','الكمية','سعر الكرتونة','الإجمالي'])
+ assert.match(await page.innerText('.invoiceItems'),/83.25/)
+ await close()
+ await nav('sale');await scan('1003');await paid()
+ assert.deepEqual(await headers(),['الصنف','الكمية','سعر القطعة','الإجمالي'])
+ await close()
+ // Reprint the original after a price change. Also check long, multi-page invoices.
+ await page.evaluate(async()=>{
+   const db=await import('/storage.js')
+   const {stamp}=await import('/model.js')
+   const p=db.snapshot().products.find(item=>item.code==='1004')
+   await db.add(stamp('product',{key:p.key,unit:p.unit,name:p.name,code:p.code,category:p.category,packSize:12,packCode:p.packCode,packPrice:99000,cost:p.cost,price:p.price,min:p.min,open:0}))
+ })
+ const original=await page.evaluate(async()=> (await import('/storage.js')).snapshot().journal.find(r=>r.lines?.length===4).id)
+ await page.reload()
+ await click('main [data-a=receipt][data-id="'+original+'"]')
+ assert.match(await page.innerText('.invoiceItems'),/456.00/)
+ await page.evaluate(()=>{
+   const body=document.querySelector('.invoiceItems tbody')
+   const rows=[...body.children]
+   for(let i=0;i<12;i++)for(const row of rows)body.append(row.cloneNode(true))
+   body.lastElementChild.cells[0].textContent='آخر صنف في الفاتورة'
+ })
+ assert.ok(await pdf('long',{format:'A4'})>=2)
+ await close()
+ await nav('sale');await scan('1013')
+ await page.fill('[data-qty]','0.5');await page.press('[data-qty]','Tab')
+ await paid()
+ assert.deepEqual(await headers(),['الصنف','الكمية','سعر الوحدة','الإجمالي'])
+ assert.match(await page.innerText('.invoiceItems'),/32.50/)
+ await close()
+ // A numeric stock unit on an older item must never appear on a carton line.
+ await page.evaluate(async()=>{
+   const db=await import('/storage.js')
+   const {stamp,invoiceLine}=await import('/model.js')
+   const product=stamp('product',{key:'case',name:'اختبار',code:'00988',unit:'500',packSize:12,packPrice:120000,category:'تجربة',cost:5000,price:10000,min:0,open:100000})
+   let rejected=false
+   try{await db.add(product)}catch{rejected=true}
+   if(!rejected)throw Error('Numeric stock unit accepted')
+   const sale=stamp('sale',{lines:[invoiceLine(product,true,true,5000)],paid:600000,party:''})
+   delete product.v
+   delete sale.v
+   await db.update(s=>s.events.push(product,sale))
+ })
+ await page.reload()
+ await click('main [data-a=receipt]')
+ const carton=await page.locator('.invoiceItems tbody td').allTextContents()
+ assert.deepEqual(carton,['اختبار','5 كراتين','1,200.00','6,000.00'])
+ assert.equal(await pdf('carton',{format:'Letter'}),1)
+ assert.deepEqual(errors,[])
+ console.log('Invoice print, mobile, unit-specific prices, historic reprint and pagination OK')
+}catch(e){
+ console.log((await page.innerText('body')).slice(-500))
+ await page.screenshot({path:join(output,'fail.png')})
+ throw e
+}finally{
+ await browser.close()
+ server.close()
+ await once(server,'close')
+ rmSync(dir,{recursive:true,force:true})
+}

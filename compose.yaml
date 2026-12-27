@@ -1,0 +1,24 @@
+services:
+  store:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - records:/data
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - store
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+      - webconfig:/config
+volumes:
+  records:
+  tls:
+  webconfig:
