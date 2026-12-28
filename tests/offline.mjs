@@ -147,7 +147,7 @@ try{
  await a.waitForSelector('dialog',{state:'hidden'})
  await click(a,'.pick')
  await a.check('[name=purchaseUnit][value=single]');await submit(a)
- await click(a,'[data-a=checkout]');await click(a,'[data-a=purchasePaid][data-id=none]')
+ await click(a,'[data-a=payment][data-id=credit]');await click(a,'[data-a=checkout]')
  const due=await a.innerText('#creditDue bdi')
  assert.equal(due,'15.00')
  await submit(a);await a.waitForSelector('.receipt');await click(a,'.actions [data-a=close]')

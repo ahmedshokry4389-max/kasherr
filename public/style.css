@@ -676,6 +676,13 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .salePOS .billSubtotal{font-size:13px;gap:6px;flex-wrap:wrap}
 .billSubtotal label{margin-inline-start:auto;font-size:12px}
 #saleDiscount{width:84px;height:34px;text-align:center;padding:0 4px;direction:ltr}
+#discountType{height:34px;flex:none;width:66px;padding:0 5px;font-size:12px;background-color:#f3f7ff;color:#1c52ab}
+#discountValue{display:block;margin-top:4px;text-align:left;color:#1554ac}
+.purchasePOS .catalogHead small,.purchasePOS .billHead small{color:#50688a}
+.purchasePOS .billTable tr.line td{border-bottom:0}
+.purchasePOS .billTable .purchaseExpiry td{background:#fff;padding:0 10px 5px}
+.purchaseExpiry .lineExpiry{justify-content:flex-start;font-size:11px;color:#526580}
+.purchaseExpiry .lineExpiry input{height:28px;font-size:12px;width:140px}
 .billTotal{margin:9px 0 6px;background:#103b79;color:white;border-radius:9px;padding:6px 13px;font-size:15px}
 .billTotal b{color:#ffdf72;font-size:22px;overflow-wrap:anywhere}
 .methodTitle{font-size:12px;color:#526580;font-weight:750;margin-bottom:5px}
@@ -694,6 +701,9 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .saleActions .ib{color:#bd2a3b;background:#feeff1;width:42px;height:42px}
 .saleActions button:enabled:hover{filter:brightness(.91)}
 .cardSummary{background:#eef5ff;flex-wrap:wrap;font-size:13px;margin:10px 0}
+@media(min-width:931px){
+ body:has(.salePOS) #toast{left:26%;max-width:42vw}
+}
 @media(max-width:930px){
  body:has(.salePOS) #toast{top:8px;bottom:auto}
  .salePOS{grid-template-columns:minmax(0,1fr);gap:12px}
@@ -705,6 +715,9 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 }
 @media(max-width:540px){
  main:has(.salePOS){padding:7px}
+ .purchasePOS .catalogHead small{display:none}
+ .salePOS .billSubtotal label{gap:4px}
+ #discountType{width:56px;padding:0 2px}
  .catalogHead h1{font-size:17px}
  .salePOS .unitTabs button{font-size:12px;padding:0 6px;gap:3px}
  .catalogHead .link{font-size:12px}

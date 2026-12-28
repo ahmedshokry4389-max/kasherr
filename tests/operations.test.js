@@ -7,7 +7,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {makeServer} from '../server.js'
 import {credentials,unlock,sign,verifySignature} from '../public/auth.js'
-import {stamp,project,refundQuote,stats,valid} from '../public/model.js'
+import {stamp,project,refundQuote,stats,valid,percentageDiscount,partyStatement,supplierTotals} from '../public/model.js'
 
 const item=stamp('product',{key:'p',name:'جبنة',unit:'كجم',open:5000,code:'123',category:'ألبان',min:1000,cost:765,price:1235})
 const customer=stamp('party',{key:'c',name:'عميل',phone:'',kind:'customer'})
@@ -69,6 +69,43 @@ test('payment rules use the discounted net and partial collects cash only',()=>{
  for(const fields of [{method:'cash'},{method:'card'},{method:'credit'},{method:'other'},{paid:0},{paid:1100},{party:''},{discount:-5},{discount:1236},{discount:0.1}]){
   assert.equal(valid({...partial,...fields}),false)
  }
+})
+test('purchase discount reduces lot cost and vendor balance, card purchases and refunds never enter the drawer',()=>{
+ const start=stamp('open',{device:'one',amount:10000})
+ const tag={device:'one',shift:start.id}
+ const buy=stamp('buy',{...tag,method:'card',party:'v',lines:[{...line,qty:2000}],discountRate:1250,discount:309,paid:2161})
+ assert.ok(valid(buy))
+ assert.equal(percentageDiscount(2470,1250),309)
+ assert.equal(percentageDiscount(1,5000),1)
+ const tiny=stamp('buy',{...tag,method:'cash',party:'v',lines:[{...line,price:1}],paid:1,discount:0,discountRate:100})
+ const tinyReceipt=project([item,vendor,start,tiny]).invoices.get(tiny.id)
+ assert.equal(tinyReceipt.discount,0)
+ assert.equal(tinyReceipt.sum,1)
+ for(const fields of [{discount:310,paid:2160},{discountRate:10001},{discountRate:1250.1},{discountRate:-1},{method:'partial'}]){
+  assert.equal(valid({...buy,...fields}),false)
+ }
+ const events=[item,vendor,start,buy]
+ let m=project(events)
+ assert.equal(m.invoices.get(buy.id).card,-2161)
+ assert.equal(m.goods.get('p').cost,1081)
+ assert.equal(m.goods.get('p').lots.find(l=>l.source===buy.id).value,2161)
+ assert.equal(stats(m.journal).profit,0)
+ assert.deepEqual(supplierTotals(m.journal,m.people).get('v'),{purchases:2161,paid:2161})
+ for(const qty of [500,1500])events.push({...refund(events,buy,qty),...tag})
+ m=project(events)
+ assert.equal(m.shifts.get(start.id).expected,10000)
+ assert.ok(m.journal.every(r=>r.cash===0))
+ assert.equal(m.journal.reduce((s,r)=>s+(r.card||0),0),0)
+ assert.deepEqual(supplierTotals(m.journal,m.people).get('v'),{purchases:0,paid:0})
+ assert.equal(m.people.get('v').balance,0)
+ assert.equal(m.goods.get('p').cost,765)
+ const part=stamp('buy',{...tag,method:'partial',party:'v',lines:[line],discount:235,paid:300})
+ m=project([...events,part])
+ assert.equal(m.people.get('v').balance,700)
+ assert.equal(m.shifts.get(start.id).expected,9700)
+ assert.equal(m.goods.get('p').cost,1000)
+ assert.equal(partyStatement(m.journal,m.people.get('v')).balance,700)
+ assert.equal(valid({...part,party:''}),false)
 })
 test('drawer counts real cash on just one device including supplier refunds',()=>{
  const device='one'

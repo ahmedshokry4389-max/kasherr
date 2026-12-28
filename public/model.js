@@ -9,11 +9,14 @@ function share(amount,part,whole){
   const size=BigInt(whole)
   return Number((BigInt(amount)*BigInt(part)+size/2n)/size)
 }
+// Rates are stored in hundredths of one percent. Round once per invoice.
+export const percentageDiscount=(gross,rate)=>share(gross,rate,10000)
 function validPayment(e){
   const gross=total(e.lines),discount=e.discount??0,net=gross-discount
   if(!num(gross)||!num(discount)||discount>gross||!num(e.paid)||e.paid>net)return false
   if(!str(e.party)&&!(e.party===''&&e.paid===net))return false
-  if(e.type==='buy')return !discount&&e.method===undefined
+  if(e.discountRate!==undefined&&(!num(e.discountRate)||e.discountRate>10000||
+    e.method===undefined||discount!==percentageDiscount(gross,e.discountRate)))return false
   switch(e.method){
     case undefined:return !discount // Older invoices infer payment from the amount paid.
     case 'cash':return e.paid===net
@@ -149,7 +152,7 @@ export function authorize(m,e,verify){
   ensure(right&&can(actor,right),'لا تملك صلاحية تنفيذ هذه الحركة')
   if(e.type==='sale'){
     ensure(e.shift,'افتح وردية قبل البيع')
-    ensure(!e.discount||can(actor,'price'),'ليست لديك صلاحية خصم الفاتورة')
+    ensure(!(e.discount||e.discountRate)||can(actor,'price'),'ليست لديك صلاحية خصم الفاتورة')
     ensure(e.paid===total(e.lines)-(e.discount||0)||can(actor,'credit'),'البيع الآجل غير مسموح لهذا الحساب')
     ensure(e.lines.every(l=>{
       const p=m.goods.get(l.key)
@@ -392,12 +395,14 @@ function apply(m,e,verify){
     ensure(validPayment(e),'راجع الخصم وطريقة الدفع والمبلغ المدفوع')
     const gross=total(e.lines),discount=e.discount||0,sum=gross-discount
     const card=e.method==='card'?e.paid:0
-    Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum,cash:sale?e.paid-card:-e.paid,returned:e.lines.map(()=>0),credited:0})
+    Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum,cash:card?0:sale?e.paid:-e.paid,returned:e.lines.map(()=>0),credited:0})
     if(card||discount)m.extendedSales=true
-    if(card)row.card=card
+    if(!sale&&e.method!==undefined)m.extendedPurchases=true
+    if(card)row.card=sale?card:-card
+    if(e.discountRate)row.discountRate=e.discountRate
+    if(discount||e.discountRate)row.discount=discount
     if(discount){
-      row.discount=discount
-      row.profit-=discount
+      if(sale)row.profit-=discount
       audit(m,e,e.id.slice(0,8).toUpperCase(),[['discount',0,discount]])
     }
     let cumulative=0,allocated=0
@@ -405,13 +410,13 @@ function apply(m,e,verify){
     for(const l of row.lines){
       const p=goods.get(l.key)
       const qty=stockQty(l),value=lineTotal(l.price,l.qty)
+      if(discount){
+        cumulative+=value
+        const next=share(discount,cumulative,gross)
+        l.discount=next-allocated
+        allocated=next
+      }
       if(sale){
-        if(discount){
-          cumulative+=value
-          const next=share(discount,cumulative,gross)
-          l.discount=next-allocated
-          allocated=next
-        }
         if(l.priceRev&&l.priceRev!==p.id&&(unitPrice(p,!!l.packSize,true,l.wholesale)!==l.price||l.packSize&&l.packSize!==p.packSize))
           issue(m,e,'تم تسجيل البيع بسعر أو تعبئة سابقة للصنف '+p.name)
         const base=m.versions.get(l.priceRev)||p
@@ -422,11 +427,12 @@ function apply(m,e,verify){
         row.profit+=value-l.costValue
         if(p.stock<0)issue(m,e,'تجاوز البيع الرصيد المتاح للصنف '+p.name+'، راجع الجرد')
       }else{
-        const lot={qty,value,source:e.id,expiry:l.expiry||''}
+        const netValue=value-(discount?l.discount:0)
+        const lot={qty,value:netValue,source:e.id,expiry:l.expiry||''}
         l.allocations=[lot]
         receive(p,lot)
         const entry=purchases.get(l.key)||{value:0,qty:0,packed:false}
-        entry.value+=value;entry.qty+=qty;entry.packed||=!!l.packSize
+        entry.value+=netValue;entry.qty+=qty;entry.packed||=!!l.packSize
         purchases.set(l.key,entry)
       }
     }
@@ -446,7 +452,7 @@ function apply(m,e,verify){
     ensure(e.amount===amount&&credit<=source.sum-source.paid-source.credited,'قيمة المرتجع غير متوافقة مع الأصل')
     const sale=source.type==='sale'
     Object.assign(row,{original:e.original,reason:e.reason,kind:source.type,lines,party:source.party,profit,sum:amount,paid:e.paid,cash:sale?-e.paid:e.paid})
-    if(source.card){row.card=-e.paid;row.cash=0}
+    if(source.card){row.card=sale?-e.paid:e.paid;row.cash=0}
     for(const l of lines){
       const p=goods.get(l.key)
       if(sale)for(const lot of l.allocations)receive(p,lot)
@@ -562,7 +568,7 @@ export function appendEvent(m,e,verify){
 // payment as positive and a cash refund from the supplier as negative.
 function partyMovement(row,supplier){
   const value=row.type==='refund'?-row.sum:row.type==='payment'?0:row.sum
-  const paid=supplier?-row.cash:row.cash+(row.card||0)
+  const paid=(supplier?-1:1)*(row.cash+(row.card||0))
   return {value,paid,change:value-paid}
 }
 export function supplierTotals(journal,people){

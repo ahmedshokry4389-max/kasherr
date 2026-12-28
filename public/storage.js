@@ -205,7 +205,7 @@ export async function restore(data){
   await daily()
 }
 async function request(config,since,events,storeId,enroll){
-  const res=await fetch(config.url+'/sync',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({since,events,storeId,enroll,staff:config.staff,extendedSales:true}),signal:AbortSignal.timeout(12000)})
+  const res=await fetch(config.url+'/sync',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({since,events,storeId,enroll,staff:config.staff,extendedSales:true,extendedPurchases:true}),signal:AbortSignal.timeout(12000)})
   const data=await res.json()
   if(res.status===403&&data.revoked)throw Object.assign(Error(data.error),{revoked:true})
   if(res.status===403&&data.reauth)throw Object.assign(Error(data.error),{reauth:true})
