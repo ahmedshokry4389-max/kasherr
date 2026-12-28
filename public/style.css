@@ -161,7 +161,13 @@ select{cursor:pointer}
 .supplierList td,.supplierList th{padding:13px 12px}
 .supplierList td:nth-child(5){color:#975408}
 .supplierList .tools{flex-wrap:nowrap}
+.supplierBreakdown{margin-bottom:16px;break-inside:avoid}
+.supplierBreakdown summary{cursor:pointer;padding:11px 15px;font-weight:750;color:#2457aa}
+.supplierBreakdown dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px;padding:0 15px 14px;margin:0}
+.supplierBreakdown dt{color:var(--muted);font-size:12px}
+.supplierBreakdown dd{margin:0;font-weight:750;overflow-wrap:anywhere}
 @media screen and (max-width:760px){
+ .supplierBreakdown dl{grid-template-columns:repeat(2,minmax(0,1fr))}
  .supplierList table,.supplierList tbody{display:block}
  .supplierList thead{display:none}
  .supplierList tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:14px;border-top:1px solid var(--border)}
@@ -170,8 +176,8 @@ select{cursor:pointer}
  .supplierList td:nth-child(2){text-align:left;color:var(--muted)}
  .supplierList td:nth-child(3)::before,.supplierList td:nth-child(4)::before,.supplierList td:nth-child(5)::before{display:block;color:var(--muted);font-size:12px}
  .supplierList td:nth-child(3)::before{content:'صافي المشتريات'}
- .supplierList td:nth-child(4)::before{content:'صافي المدفوع'}
- .supplierList td:nth-child(5)::before{content:'الباقي للمورد'}
+ .supplierList td:nth-child(4)::before{content:'صافي المدفوعات'}
+ .supplierList td:nth-child(5)::before{content:'الباقي للمورد آخر المدة'}
  .supplierList td:nth-child(5),.supplierList td:last-child{grid-column:1/-1}
  .supplierList .tools{gap:16px;flex-wrap:wrap}
  .supplierList .ib{margin-inline-start:auto}

@@ -348,7 +348,7 @@ let historyView=null,supplierFigures
 function peopleTable(searchOnly=false){
  const supplier=view==='suppliers'
  if(supplier&&!searchOnly)supplierFigures=supplierTotals(m.journal,m.people)
- const amounts=supplier?['صافي المشتريات','صافي المدفوع','الباقي للمورد']:['الرصيد المستحق']
+ const amounts=supplier?['صافي المشتريات','صافي المدفوعات','الباقي للمورد آخر المدة']:['الرصيد المستحق']
  return table(['الاسم','الهاتف',...amounts,''],m.parties.filter(p=>p.kind===kind()&&found(p)).map(p=>{
   const figures=supplier&&supplierFigures.get(p.key)
   return [
@@ -366,6 +366,19 @@ function historyParty(){
  return person?.kind===kind()?person:null
 }
 const debtLabel=value=>value<0?'مقدم '+cash(-value):cash(value)
+function supplierBreakdown(entries){
+ let purchases=0,returns=0,atPurchase=0,settlements=0,recovered=0
+ for(const {row} of entries){
+  const paid=-row.cash
+  if(row.type==='buy'){purchases+=row.sum;atPurchase+=paid}
+  else if(row.type==='payment')settlements+=paid
+  else if(row.type==='refund'){returns+=row.sum;recovered-=paid}
+ }
+ const figures=[['إجمالي فواتير الشراء',purchases],['مرتجعات الشراء',returns],['تسوية مستحقات بالمرتجعات',returns-recovered],
+  ['المدفوع عند الشراء',atPurchase],['دفعات السداد',settlements],['المسترد نقدًا من المورد',recovered]]
+ const open=printingReport||$('.supplierBreakdown')?.open
+ return `<details class="card supplierBreakdown" ${open?'open':''}><summary>تفاصيل حساب المورد</summary><dl>${figures.map(([label,n])=>`<div><dt>${label}</dt><dd>${cash(n)}</dd></div>`).join('')}</dl></details>`
+}
 function historyResults(person){
  const {from,to}=historyView
  if(from&&to&&from>to)return '<p class="pad error" role="alert">تاريخ البداية بعد تاريخ النهاية. راجع الفترة.</p>'
@@ -375,7 +388,7 @@ function historyResults(person){
  const page=Math.max(0,Math.min(historyView.page,pages-1))
  historyView.page=page
  const visible=printingReport?entries:entries.slice(page*size,(page+1)*size)
- const totals=[[supplier?'صافي المشتريات':'صافي المبيعات',cash(netTotal)],[supplier?'صافي المدفوع':'صافي المقبوض',cash(netCash)],[supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',debtLabel(balance)]]
+ const totals=[[supplier?'صافي المشتريات':'صافي المبيعات',cash(netTotal)],[supplier?'صافي المدفوعات':'صافي المقبوض',cash(netCash)],[supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',debtLabel(balance)]]
  const summary='<div class="historyTotals">'+totals.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('')+'</div>'
  const period=from||to?[from?'من '+from:'',to?'حتى '+to:''].filter(Boolean).join(' '):'كل التواريخ'
  const headings=['التاريخ والوقت','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد بعدها','الموظف']
@@ -392,7 +405,7 @@ function historyResults(person){
    ]
  })
  const paging=printingReport||pages<2?'':`<div class="tools pad">${page?btn('historyPage','الأحدث','','btn ghost',page-1):''} صفحة ${page+1} من ${pages} ${page+1<pages?btn('historyPage','الأقدم','','btn ghost',page+1):''}</div>`
- return summary+`<div class="card historyRows"><div class="panelHead"><h2>سجل التعاملات ${pill(entries.length)}</h2><span>${esc(period)}</span></div>
+ return summary+(supplier?supplierBreakdown(entries):'')+`<div class="card historyRows"><div class="panelHead"><h2>سجل التعاملات ${pill(entries.length)}</h2><span>${esc(period)}</span></div>
   ${rows.length?table(headings,rows):empty('لا توجد تعاملات في الفترة المحددة')}${paging}</div>`
 }
 function historyPage(person){
