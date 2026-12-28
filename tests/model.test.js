@@ -11,6 +11,24 @@ const product=stamp('product',{key:'p',name:'وزن',category:'خضار',code:'0
 const customer=stamp('party',{key:'c',kind:'customer',name:'محمد',phone:''})
 const item={key:'p',name:'وزن',unit:'كجم',qty:500,cost:1500,price:2300}
 const sale=stamp('sale',{party:'c',paid:1000,lines:[item]})
+test('store appearance survives a rename, follows the staff view and excludes invalid logo sources',()=>{
+ const appearance={primary:'#117755',sidebar:'#102d61',logo:'data:image/png;base64,iVBORw0KGgoAAA=='}
+ const branding=stamp('shop',{name:'متجري',owner:'المدير',appearance})
+ const rename=stamp('shop',{name:'متجر جديد',owner:'المدير'})
+ assert.ok(valid(branding)&&valid(rename))
+ const m=project([branding,rename])
+ assert.deepEqual(m.shop.appearance,appearance)
+ assert.equal(m.shop.name,rename.name)
+ assert.ok(!JSON.stringify(m.audit).includes('base64'))
+ const clerk={active:true,role:'cashier',key:'cashier'}
+ const view=employeeView(m,clerk,'till',1)
+ assert.deepEqual(fromEmployeeView(view,[]).shop.appearance,appearance)
+ for(const fields of [{primary:'blue'},{sidebar:'#fff;display:none'},{logo:'https://example.com/mark.png'},{logo:'data:image/svg+xml;base64,AAA='},{logo:'data:image/webp;base64,UklGR'+'A'.repeat(65536)}]){
+  const bad={...branding,appearance:{...appearance,...fields}}
+  assert.equal(valid(bad),false)
+  assert.throws(()=>project([bad]))
+ }
+})
 test('partial payment, fractional quantities, count, restock and cost history',()=>{
  const events=[product,customer,sale,stamp('payment',{party:'c',amount:150}),stamp('count',{key:'p',before:500,after:0}),stamp('buy',{party:'',paid:1800,lines:[{...item,price:1800,qty:1000}]}),stamp('expense',{name:'كهرباء',amount:50})]
  assert.ok(events.every(valid))

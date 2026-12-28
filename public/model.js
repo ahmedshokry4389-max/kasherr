@@ -97,6 +97,13 @@ const encoded=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-zA-Z0-9+/]+=*$/.tes
 function authFields(auth){
   return encoded(auth?.pub,124)&&encoded(auth.iv,16)&&encoded(auth.salt,24)&&typeof auth.sealed==='string'&&auth.sealed.length>=160&&auth.sealed.length<=512
 }
+export const defaultAppearance={primary:'#2265ef',sidebar:'#102d61',logo:''}
+export function validAppearance(a){
+  const color=v=>typeof v==='string'&&/^#[\da-f]{6}$/i.test(v)
+  return !!a&&color(a.primary)&&color(a.sidebar)&&typeof a.logo==='string'&&a.logo.length<=65536&&
+    (a.logo===''||/^data:image\/(?:webp;base64,UklGR|png;base64,iVBORw0KGgo)[a-zA-Z0-9+/]+={0,2}$/.test(a.logo))&&
+    Object.keys(a).every(k=>Object.hasOwn(defaultAppearance,k))
+}
 export function valid(e){
   if(!e||!str(e.id)||!Number.isSafeInteger(e.time)||e.time<=0||e.time>=8640000000000000)return false
   if(e.actor!==undefined&&(!str(e.actor)||!encoded(e.signature,88)))return false
@@ -112,7 +119,7 @@ export function valid(e){
     case 'open':return str(e.device)&&num(e.amount)
     case 'close':return str(e.device)&&str(e.shift)&&num(e.amount)&&typeof e.note==='string'&&e.note.length<=150
     case 'refund':return str(e.original)&&str(e.reason)&&array(e.items)&&e.items.every(l=>l&&num(l.index)&&num(l.qty)&&l.qty>0&&num(l.before))&&num(e.amount)&&num(e.paid)&&e.paid<=e.amount
-    case 'shop':return str(e.name)&&str(e.owner)
+    case 'shop':return str(e.name)&&str(e.owner)&&(e.appearance===undefined||validAppearance(e.appearance))
     case 'productStatus':return str(e.key)&&str(e.rev)&&typeof e.archived==='boolean'
     case 'product':return str(e.key)&&str(e.name)&&str(e.unit)&&str(e.category)&&
       (e.v!==2||/\p{L}/u.test(e.unit)&&validQty(e.unit,e.open)&&validQty(e.unit,e.min))&&
@@ -350,9 +357,19 @@ function apply(m,e,verify){
       m.issues.delete(e.key)
       m.reviewed.add(e.key)
       return audit(m,e,e.key,[['resolve',null,'تمت مراجعة الحركة']])
-    case 'shop':
-      audit(m,e,e.name,diff(m.shop,e,['name','owner']))
-      m.shop=e;return
+    case 'shop':{
+      const changes=diff(m.shop,e,['name','owner'])
+      if(e.appearance!==undefined){
+        ensure(validAppearance(e.appearance),'راجع ألوان المتجر وصيغة الشعار')
+        const old=m.shop.appearance||defaultAppearance
+        changes.push(...diff(old,e.appearance,['primary','sidebar']))
+        if(old.logo!==e.appearance.logo)changes.push(['logo',old.logo?'شعار مخصص':'الافتراضي',e.appearance.logo?'شعار جديد':'الافتراضي'])
+      }
+      audit(m,e,e.name,changes)
+      // A later name-only edit, including one from an older till, keeps the branding.
+      m.shop=e.appearance||!m.shop.appearance?e:{...e,appearance:m.shop.appearance}
+      return
+    }
     case 'product':return product(m,e)
     case 'productStatus':{
       const p=goods.get(e.key)

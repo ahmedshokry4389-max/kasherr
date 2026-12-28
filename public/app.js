@@ -6,6 +6,7 @@ import * as db from './storage.js'
 import {art,productArt,productSymbols} from './art.js'
 import {icons} from './icons.js'
 import {scanBarcode,closeScanner} from './scanner.js'
+import {applyAppearance,appearanceCard,appearanceData,editAppearance,shopMark} from './appearance.js'
 const $=s=>document.querySelector(s)
 const main=$('#main'), modal=$('#modal')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
@@ -207,7 +208,7 @@ function syncStatus(){
   target.innerHTML=`${icon(symbol,21)}<div><strong>${label}</strong><small>${detail}</small></div>${icon('chevron-left',14)}`
 }
 function layout(){
-  $('#side').innerHTML=`<div class="brand"><img src="/mark.svg" alt=""><div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div></div>
+  $('#side').innerHTML=`<div class="brand">${shopMark(m.shop)}<div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div></div>
     <nav>${Object.keys(nav).filter(k=>!['settings','help'].includes(k)&&allowed(k)).map(navItem).join('')}<hr>${admin()?navItem('settings'):''}${navItem('help')}</nav>
     <button id="connection" data-a="${admin()?'go':'sync'}" data-id="settings"></button>`
   $('#bar').innerHTML=`<button data-a="menu" class="ib hamburger" aria-label="القائمة">${icon('menu')}</button>
@@ -945,7 +946,7 @@ function invoiceBody(r,title){
  const status=r.returned?.some(n=>n)?(canReturn(r)?'مرتجع جزئي':'مرتجع بالكامل'):''
  return `<article class="receipt invoice">
    <header class="invoiceHead">
-     <strong>${icon('store',26)} ${esc(m.shop.name)}</strong>
+     <strong>${m.shop.appearance?.logo?shopMark(m.shop):icon('store',26)} ${esc(m.shop.name)}</strong>
      <h2>${title}</h2>
    </header>
    <div class="invoiceMeta">
@@ -966,6 +967,14 @@ function invoiceBody(r,title){
      ${status?`<div>${status}</div>`:''}
    </footer>
  </article>`
+}
+async function printCurrent(){
+ const logo=modal.open&&modal.querySelector('.receipt .customLogo')
+ if(logo){
+  await logo.decode().catch(()=>{})
+  if(!logo.isConnected||!modal.open)return
+ }
+ window.print()
 }
 function receipt(id){
  const r=m.invoices.get(id)||m.journal.find(r=>r.id===id)
@@ -1032,6 +1041,9 @@ function auditResults(query,limit=100){
  const labels={phone:'الهاتف',owner:'المدير',name:'الاسم',active:'حالة الحساب',role:'الدور',permissions:'الصلاحيات',password:'كلمة المرور',recovery:'الاسترجاع',device:'الربط',resolve:'مراجعة',close:'إغلاق وردية',code:'الباركود',packCode:'باركود الكرتونة',packSize:'عدد القطع',packPrice:'قطاعي الكرتونة',packWholesale:'جملة الكرتونة',packCost:'تكلفة الكرتونة',price:'سعر القطاعي',wholesale:'سعر الجملة',unit:'وحدة المخزون',category:'القسم',cost:'تكلفة الوحدة',stock:'تسوية المخزون',waste:'التالف والهالك',override:'سعر البيع بالفاتورة',min:'حد التنبيه',expiry:'تاريخ انتهاء رصيد البداية'}
  labels.productStatus='حالة الصنف'
  labels.discount='خصم الفاتورة'
+ labels.primary='اللون الأساسي'
+ labels.sidebar='لون القائمة'
+ labels.logo='شعار المتجر'
  const display=(k,v)=>{
    if(v==null||v==='')return '—'
    if(k==='permissions')return v.map(x=>rules.find(r=>r[0]===x)?.[1]||x).join('، ')
@@ -1060,6 +1072,7 @@ function administration(){
 function settings(){
  const config=db.state.config
  return heading('إعدادات المتجر','بيانات المتجر والربط بين الأجهزة')+
+ appearanceCard(m.shop,btn('appearance','تخصيص المظهر','pencil','btn primary'))+
  `<div class="settings">${panel('الموظفون والصلاحيات',icon('users'),`<div class="pad stack"><p>${m.staff.size?'إدارة الفريق وصلاحيات كل حساب.':'فعّل حساب الأدمن لحماية الدخول وإنشاء حسابات للموظفين.'}</p>${btn('go',m.staff.size?'إدارة الموظفين':'تفعيل حساب الأدمن','badge-check','btn ghost','team')}</div>`)}${panel('بيانات المتجر','',`<form data-form="shop" class="pad stack">
  ${field('اسم المتجر','name',m.shop.name,'text','required')+field('اسم المدير','owner',m.shop.owner,'text','required')}
  <button class="btn primary">حفظ البيانات</button></form>`)}
@@ -1096,6 +1109,7 @@ function help(){
 }
 function render(){
  m=db.snapshot()
+ applyAppearance(m.shop)
  if(locked())return loginPage()
  document.body.classList.remove('locked')
  if(!allowed(view))view=startView()
@@ -1106,6 +1120,7 @@ function render(){
 function refresh(changed){
  if(changed){
    m=db.snapshot()
+   applyAppearance(m.shop)
    if(locked()||document.body.classList.contains('locked')){
      if(!db.state.revoked&&$('.login select')&&document.activeElement?.name==='password'){
        const select=$('.login select')
@@ -1226,7 +1241,8 @@ async function action(a,id){
   return previewRefund()
  case 'menu':return document.body.classList.toggle('open')
  case 'close':return modal.close()
- case 'print':return window.print()
+ case 'appearance':return editAppearance(m.shop,modal,dialog,icon)
+ case 'print':return printCurrent()
  case 'waste':return wasteForm(p)
  case 'expiry':return showExpiry(id)
  case 'low':return go('stock','low')
@@ -1533,6 +1549,7 @@ document.addEventListener('submit',async e=>{
     event=stamp('refund',{original,amount:sum,paid,items,reason:d.reason.trim()})
     break
    }
+   case 'appearance':event=stamp('shop',{name:m.shop.name,owner:m.shop.owner,appearance:appearanceData(form)});break
    case 'shop':event=stamp('shop',{name:d.name.trim(),owner:d.owner.trim()});break
    case 'link':
     if(await db.link(d.url.trim(),d.key.trim(),d.terminal)){render();await db.sync(refresh);toast(db.error||'تم ربط الجهاز')}
@@ -1579,7 +1596,7 @@ document.addEventListener('submit',async e=>{
   }
   else if(type==='invoice'||type==='refund'){
    receipt(event.id)
-   if(type==='invoice'&&form.dataset.print==='yes')window.print()
+   if(type==='invoice'&&form.dataset.print==='yes')await printCurrent()
   }
   else if(type==='productStatus')toast(event.archived?'تم نقل الصنف إلى المحذوفات':'تم استرجاع الصنف إلى المخزون')
   else if(nextReport)tillReport(nextReport)
@@ -1631,7 +1648,7 @@ function loginPage(){
   const first=needsLink()
   document.title='تسجيل الدخول | '+(first?'نظام إدارة المتجر':m.shop.name)
   main.innerHTML=`<section class="login card pairing">
-  <img src="/mark.svg" width="58" height="58" alt="">
+  ${shopMark(m.shop)}
   <h1>${first?'تسجيل الدخول':esc(m.shop.name)}</h1>
   <p>${first?'المتجر فارغ على هذا الجهاز. سجّل الدخول لعرض بيانات المحل حسب صلاحياتك.':db.state.reauth?'تغيّرت بيانات الحساب. اتصل بالخادم وسجّل الدخول من جديد.':'أدخل بيانات حسابك لفتح المتجر'}</p>
   <form class="stack" data-form="employeeLogin">
@@ -1649,7 +1666,7 @@ function loginPage(){
   return
  }
  const users=[...m.staff.values()].filter(u=>u.active)
- main.innerHTML=`<section class="login card"><img src="/mark.svg" width="56" alt=""><h1>${esc(m.shop.name)}</h1><p>اختر حسابك لتسجيل الدخول</p>
+ main.innerHTML=`<section class="login card">${shopMark(m.shop)}<h1>${esc(m.shop.name)}</h1><p>اختر حسابك لتسجيل الدخول</p>
  <form data-form="login" class="stack">
  <label>الموظف<select name="id">${options(users.map(u=>[u.key,u.name+' · '+jobName(u)]),currentShift()?.actor)}</select></label>
  ${field('كلمة المرور','password','','password','required autocomplete="current-password"')}

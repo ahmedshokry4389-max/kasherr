@@ -739,3 +739,85 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  #saleDiscount{width:60px}
  .saleActions .btn{font-size:13px}
 }
+
+/* Store branding. Keep payment, alert and stock-status colors semantic. */
+.shopMark{width:48px;height:48px;object-fit:contain;flex:none}
+.shopMark.customLogo{background:white;border-radius:10px;padding:3px}
+.brand .shopMark{width:44px;height:44px}
+.login .shopMark{width:66px;height:66px}
+.invoiceHead .shopMark{padding:0;border-radius:0;width:64px;height:48px}
+.invoiceHead strong{min-width:0;overflow-wrap:anywhere}
+.appearanceCard{display:flex;align-items:center;gap:14px;padding:17px 21px;margin-bottom:16px}
+.appearanceCard h2{font-size:17px}
+.appearanceCard small,.brandHint,.logoEditor small{display:block;color:var(--muted)}
+.themeDots{display:flex;margin-inline-start:auto}
+.themeDots i{height:26px;width:26px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px #14234115}
+.themeDots i+i{margin-inline-start:-6px}
+[data-form=appearance]{display:grid;gap:14px}
+[data-form=appearance] .actions{margin-top:0}
+[data-form=appearance] [hidden]{display:none}
+.brandPreview{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:color-mix(in srgb,var(--primary) 6%,white)}
+.sampleNav{padding:14px;display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr);gap:10px;color:white}
+.sampleNav .shopMark{height:42px;width:42px}
+.sampleNav b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:16px}
+.sampleNav span,.sampleInvoice strong{border-radius:7px;padding:6px 10px;display:flex;align-items:center;gap:7px;font-size:13px}
+.sampleNav span{grid-column:1/-1;color:white;background:var(--primary);border-inline-start:3px solid var(--accent)}
+.sampleInvoice{display:grid;gap:6px;margin:10px;background:white;border-radius:10px;padding:10px;box-shadow:0 2px 8px #1423410d}
+.sampleInvoice small{color:var(--primary);font-weight:800}
+.sampleInvoice i{height:5px;width:90%;background:var(--border);border-radius:5px}
+.sampleInvoice i+i{width:55%}
+.sampleInvoice strong{color:white;justify-content:space-between;background:var(--sidebar)}
+.themeHeading,.logoEditor,.colorFields span{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.themeChoices,.colorFields{display:grid;gap:8px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.themeChoices button{flex-direction:column;justify-content:center;gap:5px;border-radius:10px;border:1px solid var(--border);padding:8px 0;font-size:12px}
+.themeChoices i{height:26px;width:26px;border-radius:50%;background:linear-gradient(130deg,var(--swatch) 53%,var(--shade) 53%)}
+.themeChoices button:hover,.themeChoices button[aria-pressed=true]{border-color:var(--primary)}
+.themeChoices button[aria-pressed=true]{color:var(--primary);background:color-mix(in srgb,var(--primary) 7%,white);box-shadow:inset 0 0 0 1px var(--primary)}
+.colorFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.colorFields span{border:1px solid var(--border);border-radius:9px;padding:3px 7px 3px 10px;color:var(--muted)}
+.colorFields bdi{direction:ltr;font:600 13px monospace}
+.colorFields input{height:34px;width:46px;cursor:pointer;padding:0;border:0;flex:1}
+.colorFields input::-webkit-color-swatch{border:none;border-radius:6px}
+.logoEditor{padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap}
+.logoEditor div{margin-inline-end:auto}
+.logoEditor .btn{min-height:37px;font-size:13px}
+#logoNote{color:#b53240}
+#logoNote:empty{display:none}
+.sampleNav,[data-themed] #side{background:linear-gradient(165deg,var(--sidebar),color-mix(in srgb,var(--sidebar) 65%,black))}
+[data-themed] #side{scrollbar-color:#ffffff40 transparent}
+[data-themed] :is(.nav,.nav svg,.brand small,#connection small){color:#ffffffde}
+[data-themed] .nav.active{background:var(--primary);color:#fff;box-shadow:inset -4px 0 0 var(--accent),0 0 0 1px #ffffff42}
+[data-themed] .primary:hover,[data-themed] .salePick:hover strong{background:color-mix(in srgb,var(--primary) 82%,black)}
+[data-themed] :is(.saleActions .printSale,.salePick:not(:disabled) strong){background:var(--primary)}
+[data-themed] .billTotal{background:var(--sidebar)}
+[data-themed] :is(.avatar,.billHead,.historyTotals>div:last-child,.billTable .line .lineUnit,#discountType,.billParty .ib,.cardSummary,.buyOption:has(:checked)){background:color-mix(in srgb,var(--primary) 8%,white);color:var(--primary)}
+[data-themed] :is(.historyTotals>div:last-child strong,.supplierBreakdown summary){color:var(--primary)}
+[data-themed] :is(.unitTabs,.billTable th){background:color-mix(in srgb,var(--primary) 9%,white)}
+[data-themed] :is(button:focus-visible,input:focus,select:focus){outline-color:color-mix(in srgb,var(--primary) 40%,transparent)}
+@media screen{
+ :root[data-themed]{--bg:color-mix(in srgb,var(--primary) 4%,white);--border:color-mix(in srgb,var(--primary) 13%,#fafafa)}
+ [data-themed] .locked main{background:linear-gradient(145deg,color-mix(in srgb,var(--primary) 12%,white),var(--bg))}
+ [data-themed] .invoiceHead h2{color:var(--primary)}
+}
+@media(max-width:550px){
+ .appearanceCard{padding:14px;gap:10px;flex-wrap:wrap}
+ .appearanceCard button{width:100%}
+ .themeChoices{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .themeChoices button{flex-direction:row;gap:6px}
+ .themeChoices i{width:18px;height:18px}
+ .sampleNav{padding:9px;grid-template-columns:32px minmax(0,1fr);gap:6px}
+ .sampleNav b{font-size:13px}
+ .sampleNav .shopMark{width:32px;height:32px}
+ .sampleInvoice{padding:7px;margin:6px}
+ .sampleInvoice strong{font-size:11px;padding:5px}
+ .colorFields span{gap:4px;padding:3px}
+ .colorFields bdi{font-size:11px}
+ .colorFields input{width:30px}
+ .invoiceHead .shopMark{width:38px;height:32px}
+}
+@media print{
+ #invoicePrint .invoiceHead .customLogo{width:20mm;height:15mm;object-fit:contain}
+}
+@media print and (max-width:135mm){
+ #invoicePrint .invoiceHead .customLogo{width:10mm;height:10mm}
+}

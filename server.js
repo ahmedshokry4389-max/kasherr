@@ -204,7 +204,7 @@ export function createSyncServer(db,secret,folder){
     const send=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body))}
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Cache-Control','no-cache')
-    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+    res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
     const path=req.url.split('?')[0]
     if(path==='/health'){
       try{await db.latest();return send(200,{ok:true})}catch{return send(503,{ok:false})}
