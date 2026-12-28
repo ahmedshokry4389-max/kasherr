@@ -370,12 +370,12 @@ function historyResults(person){
  const {from,to}=historyView
  if(from&&to&&from>to)return '<p class="pad error" role="alert">تاريخ البداية بعد تاريخ النهاية. راجع الفترة.</p>'
  const supplier=person.kind==='supplier'
- const {entries,opening,netTotal,netCash,balance}=partyStatement(m.journal,person,from,to)
+ const {entries,netTotal,netCash,balance}=partyStatement(m.journal,person,from,to)
  const size=50,pages=Math.ceil(entries.length/size)
  const page=Math.max(0,Math.min(historyView.page,pages-1))
  historyView.page=page
  const visible=printingReport?entries:entries.slice(page*size,(page+1)*size)
- const totals=[['رصيد أول المدة',debtLabel(opening)],[supplier?'صافي المشتريات':'صافي المبيعات',cash(netTotal)],[supplier?'صافي المدفوع':'صافي المقبوض',cash(netCash)],[supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',debtLabel(balance)]]
+ const totals=[[supplier?'صافي المشتريات':'صافي المبيعات',cash(netTotal)],[supplier?'صافي المدفوع':'صافي المقبوض',cash(netCash)],[supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',debtLabel(balance)]]
  const summary='<div class="historyTotals">'+totals.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('')+'</div>'
  const period=from||to?[from?'من '+from:'',to?'حتى '+to:''].filter(Boolean).join(' '):'كل التواريخ'
  const headings=['التاريخ والوقت','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد بعدها','الموظف']
