@@ -40,7 +40,12 @@ const pill=(t,c='blue')=>`<span class="pill ${c}">${t}</span>`
 const field=(label,name,value='',type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" maxlength="100" ${attrs}></label>`
 const number=(label,name,val=0,step='.01',min='0')=>field(label,name,val,'number',`min="${min}" step="${step}" required`)
 const options=(list,value)=>list.map(([k,t])=>`<option value="${esc(k)}" ${String(k)===String(value)?'selected':''}>${esc(t)}</option>`).join('')
-const table=(heads,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('لا توجد بيانات للعرض')
+function table(heads,rows){
+ if(!rows.length)return empty('لا توجد بيانات للعرض')
+ const labels=heads.map(esc)
+ return `<div class="scroll"><table><thead><tr>${labels.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead>
+ <tbody>${rows.map(row=>`<tr>${row.map((cell,i)=>`<td data-col="${labels[i]||''}">${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+}
 const nav={
  home:['الرئيسية','layout-dashboard'],sale:['المبيعات','shopping-cart'],buy:['المشتريات','shopping-bag'],stock:['المخزون','boxes'],accounts:['الحسابات','wallet'],customers:['العملاء','users'],suppliers:['الموردون','truck'],counts:['الجرد','clipboard-check'],reports:['التقارير','chart-column'],returns:['المرتجعات','rotate-ccw'],shifts:['ورديات الخزنة','banknote'],team:['الموظفون','badge-check'],settings:['الإعدادات','settings'],help:['المساعدة','circle-help']}
 const modules=[
@@ -194,7 +199,18 @@ function dialog(title,body,form='',save='حفظ'){
 function navItem(k){
   const [name,i]=nav[k]
   const t=k==='accounts'&&!has('accounts')?'المصروفات':name
-  return btn('go',t+(k==='stock'&&m.low.length?`<em>${m.low.length}</em>`:''),i,'nav '+(view===k?'active':''),k)
+  return `<button type="button" data-a="go" data-id="${k}" class="nav${view===k?' active':''}" ${view===k?'aria-current="page"':''}>${icon(i)}${t}${k==='stock'&&m.low.length?`<em>${m.low.length}</em>`:''}</button>`
+}
+function navigation(){
+ const groups=[
+  ['العمليات',['sale','buy','stock','counts','returns']],
+  ['الحسابات والتقارير',['accounts','customers','suppliers','shifts','reports']],
+  ['الإدارة',['team','settings','help']]
+ ]
+ return (allowed('home')?navItem('home'):'')+groups.map(([title,keys])=>{
+  const items=keys.filter(k=>k==='settings'?admin():allowed(k))
+  return items.length?`<div class="navSection" role="group" aria-label="${title}"><span aria-hidden="true">${title}</span>${items.map(navItem).join('')}</div>`:''
+ }).join('')
 }
 function syncStatus(){
   const target=$('#connection')
@@ -208,10 +224,11 @@ function syncStatus(){
   target.innerHTML=`${icon(symbol,21)}<div><strong>${label}</strong><small>${detail}</small></div>${icon('chevron-left',14)}`
 }
 function layout(){
-  $('#side').innerHTML=`<div class="brand">${shopMark(m.shop)}<div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div></div>
-    <nav>${Object.keys(nav).filter(k=>!['settings','help'].includes(k)&&allowed(k)).map(navItem).join('')}<hr>${admin()?navItem('settings'):''}${navItem('help')}</nav>
+  $('#side').innerHTML=`<div class="brand">${shopMark(m.shop)}<div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div>${ib('menu','x','إغلاق القائمة')}</div>
+    <nav aria-label="القائمة الرئيسية">${navigation()}</nav>
     <button id="connection" data-a="${admin()?'go':'sync'}" data-id="settings"></button>`
-  $('#bar').innerHTML=`<button data-a="menu" class="ib hamburger" aria-label="القائمة">${icon('menu')}</button>
+  $('#bar').innerHTML=`<button data-a="menu" class="ib hamburger" aria-controls="side" aria-expanded="${document.body.classList.contains('open')}" aria-label="القائمة">${icon('menu')}</button>
+  <b class="mobileBrand">${esc(m.shop.name)}</b>
   ${!admin()?'':`<button class="searchbar" data-a="search">${icon('search',19)}<span>بحث عن صنف أو فاتورة...</span><kbd dir="ltr">Ctrl K</kbd></button>`}
   <div class="spacer"></div>
   ${has('shifts')&&currentShift()?btn('go','وردية مفتوحة','banknote','shiftFlag','shifts'):''}
@@ -243,8 +260,8 @@ function metrics(rows,home=false){
  const sums=stats(rows)
  return `<div class="grid metrics">${[['sale','صافي المبيعات','shopping-cart','green'],['buy','صافي المشتريات','shopping-bag','blue'],['profit','صافي الربح','trending-up','purple'],home?['stock','عدد الأصناف','package','orange']:['expense','المصروفات','wallet','orange']].map(([key,title,i,c])=>`
  <div class="card metric ${c}"><div class="metricTop"><span class="badge">${icon(i,21)}</span>${title}</div>
- <div class="metricRow"><b>${key==='stock'?m.products.length:cash(sums[key])}</b>${home&&key!=='stock'?chart(key):''}</div>
- ${home&&key==='stock'?`<button class="warning" data-a="low">${m.low.length?icon('triangle-alert',14)+' '+'نواقص المخزون · '+m.low.length:'المخزون كافٍ'}</button>`:''}</div>`).join('')}</div>`
+ <div class="metricRow"><b>${key==='stock'?m.products.length:cash(sums[key])}</b>${home&&key!=='stock'?chart(key):''}
+ ${home&&key==='stock'?`<button class="warning ${m.low.length?'orange':'green'}" data-a="low">${m.low.length?icon('triangle-alert',14)+' '+'نواقص المخزون · '+m.low.length:icon('circle-check',14)+' المخزون كافٍ'}</button>`:''}</div></div>`).join('')}</div>`
 }
 function panel(title,action,content,cls=''){
   return `<section class="card ${cls}"><div class="panelHead"><h2>${title}</h2>${action}</div>${content}</section>`
@@ -441,7 +458,7 @@ function cardSummary(rows){
   if(r.card)cards[r.kind||r.type][r.type==='refund'?1:0]+=Math.abs(r.card)
  }
  return Object.entries(cards).map(([kind,[paid,returned]])=>paid||returned?
-  `<div class="tools pad card cardSummary">${icon('credit-card')} بطاقات ${kind==='sale'?'المبيعات':'المشتريات'} <b>${cash(paid)}</b> مرتجعات <b>${cash(returned)}</b> صافي البطاقات <b>${cash(paid-returned)}</b> <small>خارج درج النقدية</small></div>`:'').join('')
+  `<div class="pad card cardSummary"><span>${icon('credit-card')} بطاقات ${kind==='sale'?'المبيعات':'المشتريات'}</span><b>${cash(paid)}</b><span>مرتجعات</span><b>${cash(returned)}</b><span>صافي البطاقات</span><b>${cash(paid-returned)}</b><small>خارج درج النقدية</small></div>`:'').join('')
 }
 function reports(){
  const rows=m.journal.filter(r=>r.date>=reportStart&&r.date<=reportEnd&&(has('accounts')||(r.kind||r.type)==='sale'))
@@ -492,9 +509,13 @@ function accounts(){
  const balance=(k,sign=1)=>m.parties.filter(p=>p.kind===k).reduce((n,p)=>n+(sign===1?p.balance:p.advance),0)
   const waste=rows.filter(r=>r.type==='waste')
  return heading('الحسابات والأرباح','صافي الربح = المبيعات − تكلفة البضاعة المباعة − المصروفات − التالف والهالك',period()+expenseBtn)+metrics(rows)+cardSummary(rows)+
- `<div class="tools pad card">مستحقات على العملاء <b>${cash(balance('customer'))}</b> مستحقات للموردين <b>${cash(balance('supplier'))}</b>
-  أرصدة دائنة للعملاء <b>${cash(balance('customer',-1))}</b> دفعات مقدمة للموردين <b>${cash(balance('supplier',-1))}</b>
-  تكلفة التالف والهالك <b>${cash(waste.reduce((n,r)=>n+r.sum,0))}</b></div>`+
+ `<div class="pad card balanceGrid">
+  <div>مستحقات على العملاء<b>${cash(balance('customer'))}</b></div>
+  <div>مستحقات للموردين<b>${cash(balance('supplier'))}</b></div>
+  <div>أرصدة دائنة للعملاء<b>${cash(balance('customer',-1))}</b></div>
+  <div>دفعات مقدمة للموردين<b>${cash(balance('supplier',-1))}</b></div>
+  <div>تكلفة التالف والهالك<b>${cash(waste.reduce((n,r)=>n+r.sum,0))}</b></div>
+ </div>`+
  quickExpenses()+panel('المصروفات والسداد','',invoiceTable(rows.filter(r=>['payment','expense'].includes(r.type))))
 }
 function packLabel(p){
@@ -1239,7 +1260,13 @@ async function action(a,id){
    el.value=el.max
   }
   return previewRefund()
- case 'menu':return document.body.classList.toggle('open')
+ case 'menu':{
+  const open=document.body.classList.toggle('open')
+  $('.hamburger').setAttribute('aria-expanded',String(open))
+  if(open)($('#side .active')||$('#side .nav'))?.focus()
+  else $('.hamburger').focus()
+  return
+ }
  case 'close':return modal.close()
  case 'appearance':return editAppearance(m.shop,modal,dialog,icon)
  case 'print':return printCurrent()
@@ -1426,7 +1453,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('keydown',e=>{
  if($('#scanner'))return
  if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();if(!modal.open&&admin()&&!locked())action('search').catch(showError)}
- if(e.key==='Escape')document.body.classList.remove('open')
+ if(e.key==='Escape'&&document.body.classList.contains('open'))action('menu')
  if(e.key==='Enter'&&e.target.closest('.barcodeField input')){
    e.preventDefault()
    e.target.select()

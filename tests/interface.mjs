@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {once} from 'node:events'
+import {mkdirSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {makeServer} from '../server.js'
+
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright')
+const dir=mkdtempSync(join(tmpdir(),'baqala-style-'))
+const output=process.env.UI_PREVIEW
+if(output)mkdirSync(output,{recursive:true})
+const server=makeServer(dir,crypto.randomUUID()).listen(0,'127.0.0.1')
+await once(server,'listening')
+const browser=await chromium.launch({channel:'msedge',headless:true})
+const page=await browser.newPage({viewport:{width:1366,height:850},reducedMotion:'reduce'})
+const errors=[],overflow=[]
+page.on('pageerror',e=>errors.push(e.message))
+const capture=async(name,fullPage=false)=>{
+ if(output)await page.screenshot({path:join(output,name+'.png'),fullPage})
+}
+const nav=async id=>{
+ if(await page.isVisible('.hamburger')&&!await page.isVisible('#side'))await page.click('.hamburger')
+ await page.click('nav [data-id="'+id+'"]')
+ assert.equal(await page.getAttribute('nav [aria-current]','data-id'),id)
+}
+async function checkWidth(label){
+ const info=await page.evaluate(()=>{
+  const nodes=[document.documentElement,...document.querySelectorAll('main .scroll,#modal[open],.heading,.billHead,.billTable,.saleActions,.metric,.module,.settings>.card')]
+  return nodes.filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>[n.tagName,n.className,n.clientWidth,n.scrollWidth])
+ })
+ if(info.length)overflow.push([label,info])
+}
+try{
+ await page.goto('http://127.0.0.1:'+server.address().port)
+ await page.waitForSelector('.metric')
+ await page.evaluate(async()=>{
+  const db=await import('/storage.js')
+  const {stamp,invoiceLine}=await import('/model.js')
+  await db.add(stamp('shop',{name:'سوق النخيل',owner:'مدير الفرع'}))
+  for(const [kind,name] of [['customer','عمر أحمد'],['supplier','شركة النيل للتوريدات']]){
+   await db.add(stamp('party',{kind,key:kind,name,phone:''}))
+  }
+  const goods=[
+   ['لبن كامل الدسم','ألبان',42,35],['زيت ذرة','بقالة',85,72],['مياه معدنية','مشروبات',9,6],
+   ['أرز مصري','بقالة',38,31],['تفاح أحمر','فاكهة',65,48],['عصير مانجو','مشروبات',25,20],
+   ['سكر أبيض','بقالة',41,36],['مكرونة','بقالة',22,16],['عصير برتقال','مشروبات',18,14],
+   ['مياه غازية','مشروبات',16,13],['شيبسي','مقرمشات',12,10],['أرز بسمتي','بقالة',92,79]
+  ]
+  for(const [i,[name,category,price,cost]] of goods.entries()){
+   await db.add(stamp('product',{key:String(i),name,category,code:String(6200100+i),unit:'قطعة',
+    price:price*100,cost:cost*100,open:i===0?2000:110000,min:5000,...(i%2?{packSize:12,packCode:String(7300100+i)}:{})}))
+  }
+  for(let i=0;i<10;i++){
+   const time=new Date()
+   time.setDate(time.getDate()-9+i)
+   for(const sale of [false,true]){
+    const product=db.snapshot().goods.get(String(i+1))
+    const qty=(sale?[8,5,10,6,7,10,8,11,5,13]:[12,5,14,12,6,10,9,9,14,12])[i]*1000
+    const line=invoiceLine(product,false,sale,qty)
+    await db.add({...stamp(sale?'sale':'buy',{party:sale?'customer':'supplier',lines:[line],paid:line.price*qty/1000}),time:time.getTime()})
+   }
+  }
+ })
+ await page.reload()
+ await page.waitForSelector('.metric')
+ await page.evaluate(()=>document.fonts.ready.then(()=>true))
+ const pages=await page.locator('nav [data-id]').evaluateAll(links=>links.map(l=>l.dataset.id))
+ assert.equal(new Set(pages).size,14)
+ for(const [width,height] of [[1366,900],[360,800],[768,960],[320,710],[1092,720]]){
+  await page.setViewportSize({width,height})
+  if(width===360){
+   await page.click('.hamburger')
+   assert.equal(await page.locator('#side nav').evaluate(n=>n.scrollHeight<=n.clientHeight),true)
+   await capture('menu')
+   await page.keyboard.press('Escape')
+   assert.equal(await page.getAttribute('.hamburger','aria-expanded'),'false')
+  }
+  for(const id of pages){
+   await nav(id)
+   if(id==='sale'&&width===1366){
+    for(const code of ['6200101','6200102','6200103']){
+     await page.fill('#query',code);await page.press('#query','Enter')
+    }
+    await page.waitForSelector('#toast.show',{state:'detached'})
+   }
+   await checkWidth(width+' '+id)
+   if(width===1366||width===360)await capture(id+'-'+width,id==='home'&&width===360)
+   if(width===768&&['stock','suppliers','reports'].includes(id))await capture(id+'-'+width)
+   if(id==='stock'&&(width===1366||width===360)){
+    await page.locator('main td [data-a=edit]').first().click()
+    await checkWidth(width+' product dialog')
+    await capture('edit-'+width)
+    await page.click('#modal .dialogHead [data-a=close]')
+   }
+  }
+  console.log('Checked all menu entries at',width)
+ }
+ await page.setViewportSize({width:1366,height:850})
+ await nav('settings');await page.click('[data-a=appearance]')
+ await page.click('[data-theme-index="1"]')
+ await page.click('dialog form button.primary')
+ await page.waitForSelector('dialog',{state:'hidden'})
+ await nav('stock')
+ await page.waitForSelector('#toast.show',{state:'detached'})
+ assert.deepEqual(await page.evaluate(()=>['.scanBtn','nav .active svg'].map(s=>getComputedStyle(document.querySelector(s)).color)),['rgb(8, 124, 98)','rgb(8, 124, 98)'])
+ await capture('green-stock')
+ await nav('home');await capture('green-home')
+ assert.deepEqual(errors,[])
+ assert.deepEqual(overflow,[])
+}finally{
+ const closed=once(server,'close')
+ await browser.close()
+ server.close()
+ await closed
+ rmSync(dir,{recursive:true,force:true})
+}

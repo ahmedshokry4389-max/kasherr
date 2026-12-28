@@ -97,7 +97,7 @@ const encoded=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-zA-Z0-9+/]+=*$/.tes
 function authFields(auth){
   return encoded(auth?.pub,124)&&encoded(auth.iv,16)&&encoded(auth.salt,24)&&typeof auth.sealed==='string'&&auth.sealed.length>=160&&auth.sealed.length<=512
 }
-export const defaultAppearance={primary:'#2265ef',sidebar:'#102d61',logo:''}
+export const defaultAppearance={primary:'#2e609d',sidebar:'#203951',logo:''}
 export function validAppearance(a){
   const color=v=>typeof v==='string'&&/^#[\da-f]{6}$/i.test(v)
   return !!a&&color(a.primary)&&color(a.sidebar)&&typeof a.logo==='string'&&a.logo.length<=65536&&
