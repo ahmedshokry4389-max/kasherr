@@ -1813,7 +1813,7 @@ async function action(a,id){
  case 'restoreProduct':return productStatusDialog(p,false)
  case 'count':return dialog('جرد '+esc(p.name),`<input name="id" type="hidden" value="${esc(id)}"><input name="before" type="hidden" value="${p.stock}"><p>الرصيد المسجل ${quantityLabel(p.stock,p.unit)}</p>`+number('الكمية الفعلية','after',Math.max(0,qty(p.stock)),fractional(p.unit)?'.001':1),'count','تسجيل الجرد')
  case 'party':return dialog((id?'تعديل ':'إضافة ')+(kind()==='customer'?'عميل':'مورد'),`<input type="hidden" name="id" value="${esc(id)}"><div class="stack">${field('الاسم','name',person?.name,'text','required autofocus')+field('رقم الهاتف','phone',person?.phone,'tel')}</div>`,'party')
- case 'pay':return dialog((person.kind==='supplier'?'سداد للمورد · ':'سداد · ')+esc(person.name),`<input type="hidden" name="id" value="${esc(id)}"><p>المستحق الحالي ${cash(person.balance)}</p>`+field('قيمة السداد','amount',person.balance/100,'number',`min=".01" max="${person.balance/100}" step=".01" required`),'pay','تأكيد السداد')
+ case 'pay':return dialog((person.kind==='supplier'?'سداد للمورد · ':'سداد · ')+esc(person.name),`<input type="hidden" name="id" value="${esc(id)}"><p>المستحق الحالي ${cash(person.balance)}</p>`+field('قيمة السداد','amount',person.kind==='supplier'?'':person.balance/100,'number',`min=".01" max="${person.balance/100}" step=".01" required`),'pay','تأكيد السداد')
  case 'statement':
   if(!['customers','suppliers'].includes(view)||person?.kind!==kind())throw Error('الحساب غير متاح')
   historyView={key:id,from:'',to:'',page:0}
