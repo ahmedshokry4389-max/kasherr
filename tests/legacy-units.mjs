@@ -65,7 +65,7 @@ try{
  assert.match(await page.innerText('dialog p'),/129 قطعة/)
  await close()
  await nav('buy')
- await page.click('.pick')
+ await page.click('#query');await page.click('.pick')
  assert.match(await page.innerText('.buyOptions'),/1,050.00/)
  await page.check('[name=purchaseUnit][value=carton]')
  await page.click('dialog form button.primary')

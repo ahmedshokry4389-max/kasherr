@@ -78,7 +78,32 @@ try{
   }
   for(const id of pages){
    await nav(id)
+   if(id==='buy'&&width===1366){
+    assert.equal(await page.isVisible('#results'),false)
+    await page.click('#query')
+    await page.fill('#query','زيت')
+    await capture('chooser')
+    await page.click('.pick')
+    await page.check('[name=purchaseUnit][value=carton]')
+    await page.fill('[name=count]','3')
+    await page.click('dialog form button.primary')
+    await page.fill('[data-price="0"]','900')
+    await page.press('[data-price="0"]','Tab')
+    assert.equal(await page.innerText('.line td b'),'2,700.00')
+   }
    if(id==='sale'&&width===1366){
+    await page.click('#query')
+    await page.fill('#query','تفاح')
+    await page.press('#query','ArrowDown')
+    await page.keyboard.press('Enter')
+    await page.click('.itemName')
+    await page.fill('#query','لبن')
+    await page.click('.pick')
+    assert.match(await page.innerText('.itemName'),/لبن/)
+    page.once('dialog',d=>d.accept())
+    await page.click('[data-a=newInvoice]')
+    assert.equal(await page.locator('.billTable .line').count(),0)
+    assert.match(await page.innerText('[data-a=held]'),/1/)
     for(const code of ['6200101','6200102','6200103']){
      await page.fill('#query',code);await page.press('#query','Enter')
     }

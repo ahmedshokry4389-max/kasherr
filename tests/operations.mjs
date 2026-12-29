@@ -126,7 +126,7 @@ try{
  })
  assert.deepEqual(result,[5000,0,0,-100])
  // A second refund on the same invoice while both devices are offline.
- await nav('sale');await click('.pick');await button('checkout');await submit()
+ await nav('sale');await click('#query');await click('.pick');await button('checkout');await submit()
  await p.waitForSelector('.receipt')
  await click('.actions [data-a=close]');await synced()
  p=cashier;await p.reload();await login(0);await synced()
@@ -238,7 +238,7 @@ try{
  await p.context().setOffline(false)
  await button('expense');await fill('name','مواصلات');await fill('amount',12);await submit();await done()
  await nav('shifts');await button('openTill');await submit();await done()
- await nav('sale');await click('.pick')
+ await nav('sale');await click('#query');await click('.pick')
  assert.equal(await p.locator('[data-a=payment][data-id=credit]').count(),0)
  assert.equal(await p.locator('[data-a=payment][data-id=partial],#saleDiscount').count(),0)
  assert.equal(await p.locator('[data-a=payment][data-id=card]').count(),1)

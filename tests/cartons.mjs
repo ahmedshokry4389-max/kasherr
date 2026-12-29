@@ -62,7 +62,7 @@ try{
   await submit();await done()
  }
  // A saved purchase must not bring back a product that was removed later.
- await click('.pick');await choose('single',1);await button('hold')
+ await click('#query');await click('.pick');await choose('single',1);await button('hold')
  await nav('stock')
  await p.screenshot({path:'test-results/stock-actions.png'})
  await button('deleteProduct')
@@ -92,7 +92,7 @@ try{
  await nav('stock')
  assert.match(await p.innerText('#results'),/عصير برتقال/)
  await nav('buy')
- await click('.pick')
+ await click('#query');await click('.pick')
  assert.equal(await p.locator('.line').count(),0)
  await click('dialog [data-a=close]')
  assert.equal(await p.locator('.line').count(),0)
@@ -105,7 +105,7 @@ try{
  await click('[data-a=remove]')
  await click('[data-a=remove]')
  await p.setViewportSize({width:390,height:844})
- await click('.pick')
+ await click('#query');await click('.pick')
  await p.check(choice+' [value=carton]')
  await p.fill(choice+' [name=count]','0.5')
  assert.equal(await p.isDisabled(choice+' .primary'),true)
