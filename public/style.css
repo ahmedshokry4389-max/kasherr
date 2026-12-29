@@ -775,8 +775,8 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  [data-night] :is(.link,.ib,.unitTabs button[aria-pressed=true],.historyTotals strong,.billParty .link){color:#99ceff}
  [data-night] :is(.unitTabs [aria-pressed=true],.chip.selected,.saleMethods [aria-pressed=false],.billTable .line:hover,.itemSearch .pick:hover,tbody tr:hover,.ib:hover){background:#294461;color:#e3f2ff;border-color:#477095}
  [data-night] :is(.danger,.error,.billTable .ib[data-a=remove],.supplyActions [data-a=supplyCancel]){color:#ff9ba9}
- [data-night] :is(.stockName,.itemName .stockName,.pick .stockName){color:#70e6bd;background:#153e39}
- [data-night] :is(.stockName.out,.itemName .stockName.out,.pick .stockName.out){color:#ffa4ae;background:#4f2835}
+ [data-night] :is(.stockName,.itemName .stockName,.pick .stockName){color:#70e6bd}
+ [data-night] :is(.stockName.out,.itemName .stockName.out,.pick .stockName.out){color:#ffa4ae}
  [data-night] :is(.invoiceHead,.invoiceItems th,.invoiceItems td,.invoiceSummary,.invoiceTotal){border-color:var(--field)}
  [data-night] :is(.invoiceItems th,.invoiceSummary .invoiceTotal,.billTotal){background:#253e59;color:#eaf5ff}
  [data-night] :is(.creditPreview,.notice.alert,.notice.alert strong){background:#4a3621;color:#ffdfaa}
@@ -793,7 +793,6 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  [data-night] .card .metricTop{background:none}
  [data-night] .scroll tr:hover td,[data-night] tr:hover td{background:var(--quiet)}
  [data-night] :is(.scanBtn,.equivalent,.nav.active svg,.blue .badge,.badge.blue,.pill.blue,.pill:not([class*=" "]),.module.blue span,.pill.blue small,.quickExpense .badge){color:#9cd4ff}
- [data-night] :is(.stockName,.stockName.out)::after{background:#111d28;color:inherit}
  [data-night] .scroll td .link:not(.danger),[data-night] .scroll .link:not(.danger){color:#a8d7ff}
  [data-night] :is(.bookSummary,.bookSummary b,.historyTotals bdi,.scroll td small,.metricRow small){color:var(--muted)}
  [data-night] :is(.notice strong,.subtotal,.creditPreview,.bookStart strong){color:inherit}
@@ -1117,8 +1116,7 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 @media screen{
  .stockName{font-style:normal;font-weight:750;color:#08734d;overflow-wrap:anywhere}
  .stockName.out{color:#b32137}
- .stockName::after{content:attr(data-status);display:inline-block;margin-inline-start:7px;border-radius:6px;padding:1px 6px;font:700 11px/1.65 Cairo,Arial,sans-serif;background:#def5ea}
- .stockName.out::after{background:#ffe7ea}
+ .stockName::after{content:attr(data-status);display:inline-block;margin-inline-start:7px;font:700 11px/1.65 Cairo,Arial,sans-serif;color:inherit}
  .itemSearch .pick:disabled{opacity:1;background:var(--quiet);cursor:not-allowed}
  .itemSearch .pick:disabled strong{color:var(--muted)}
  .invoiceItems .stockName::after{display:block;width:fit-content;margin:3px 0 0}

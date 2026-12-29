@@ -15,6 +15,18 @@ await once(server,'listening')
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const page=await browser.newPage({viewport:{width:1366,height:850},reducedMotion:'reduce'})
 const errors=[],overflow=[]
+async function checkStockText(selector){
+ const states=await page.locator(selector).evaluateAll(names=>names.map(el=>{
+  const name=getComputedStyle(el),status=getComputedStyle(el,'::after')
+  return [name.backgroundColor,status.backgroundColor,status.color===name.color,el.classList.contains('out'),name.color]
+ }))
+ assert.ok(states.length)
+ for(const [bg,tag,same,out,color] of states){
+  assert.deepEqual([bg,tag,same],['rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)',true])
+  const [red,green]=color.match(/\d+/g).map(Number)
+  assert.ok(out?red>green:green>red)
+ }
+}
 page.on('pageerror',e=>errors.push(e.message))
 const capture=async(name,fullPage=false)=>{
  if(output)await page.screenshot({path:join(output,name+'.png'),fullPage})
@@ -154,6 +166,7 @@ try{
     const invoice=id==='sale'||id==='buy'
     if(invoice)await page.click('#query')
     const names=page.locator('#results .stockName')
+    await checkStockText('#results .stockName')
     assert.equal(await names.first().getAttribute('data-status'),'متوفر')
     assert.equal(await names.last().getAttribute('data-status'),'نافد')
     if(invoice){
@@ -254,6 +267,7 @@ try{
  await page.click('[data-a=checkout]')
  await page.click('dialog form button.primary')
  await page.waitForSelector('.invoiceItems')
+ await checkStockText('.invoiceItems .stockName')
  assert.match(await page.innerText('.invoiceItems'),/½/)
  await page.click('dialog .dialogHead [data-a=close]')
  await scan('91002')
@@ -279,6 +293,7 @@ try{
  await capture('night-search')
  await page.click('.billHead h2')
  await capture('night-sale')
+ await checkStockText('.billTable .stockName')
  await nav('stock')
  await page.click('[data-a=shortages]')
  assert.match(await page.innerText('#shortages'),/أرز بسمتي/)
@@ -319,6 +334,7 @@ try{
  await page.click('dialog [data-a=sharePdf]')
  assert.equal(await page.evaluate(()=>window.shared),'application/pdf')
  await capture('night-invoice')
+ await checkStockText('.invoiceItems .stockName')
  await page.click('dialog .dialogHead [data-a=close]')
  await page.click('[data-a=night]')
  assert.deepEqual(errors,[])
