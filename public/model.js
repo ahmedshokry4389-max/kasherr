@@ -124,11 +124,76 @@ export function validAppearance(a){
     (a.logo===''||/^data:image\/(?:webp;base64,UklGR|png;base64,iVBORw0KGgo)[a-zA-Z0-9+/]+={0,2}$/.test(a.logo))&&
     Object.keys(a).every(k=>Object.hasOwn(defaultAppearance,k))
 }
+// Warehouse transfers use the saved retail price, without recording a cash sale.
+export function storeTransfer(p,qty,carton){
+ ensure(p&&!p.archived,'الصنف غير متاح')
+ ensure(Number.isSafeInteger(qty)&&qty>0&&typeof carton==='boolean','راجع الكمية')
+ const factor=carton?p.packSize:1
+ ensure(factor&&validQty(p.unit,qty*factor)&&(!carton||qty%1000===0),'راجع الكمية ووحدة التوريد')
+ ensure(qty*factor<=p.stock,'الكمية أكبر من رصيد المخزن المتاح')
+ const price=unitPrice(p,carton,true)
+ const amount=lineTotal(price,qty)
+ ensure(num(amount)&&amount>0,'راجع سعر البيع في المخزون')
+ return {key:p.key,name:p.name,qty,carton,factor,unit:carton?'كرتونة':p.unit,price,amount}
+}
+function validStoreEntry(e){
+ const date=e.businessDay
+ return e.v===2&&typeof date==='string'&&date.length===10&&validDate(date)&&
+  Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date&&
+  ['opening','supply','shift'].includes(e.kind)&&num(e.amount)&&str(e.name)&&typeof e.note==='string'&&e.note.length<=150&&
+  (e.kind==='supply'?e.rev===undefined&&str(e.key)&&num(e.qty)&&e.qty>0&&num(e.price)&&num(e.factor)&&str(e.unit)&&
+    typeof e.carton==='boolean'&&e.amount>0&&lineTotal(e.price,e.qty)===e.amount:e.rev===undefined||str(e.rev))
+}
+export function storeStatement(entries){
+ const rows=[...entries].sort((a,b)=>a.businessDay.localeCompare(b.businessDay))
+ let opening=0,supply=0,sold=0
+ const history=rows.map(r=>{
+  if(r.kind==='opening')opening=r.amount
+  else if(r.kind==='supply')supply+=r.amount
+  else sold+=r.amount
+  return {...r,balance:opening+supply-sold}
+ })
+ return {opening,supply,sold,balance:opening+supply-sold,history}
+}
+function recordStoreEntry(m,e,operator){
+ ensure(validStoreEntry(e),'راجع التاريخ وقيم حركة المحل')
+ const rows=m.storeBook,prev=e.rev&&rows.find(r=>r.id===e.rev)
+ if(e.rev){
+  ensure(prev&&prev.kind===e.kind,'تم تعديل الحركة من جهاز آخر. راجع سجل المحل')
+  ensure(!m.staff.size||isAdmin(m.staff.get(e.actor)),'التعديل للأدمن فقط')
+ }
+ if(e.kind==='opening'){
+  ensure(prev||!rows.length,'تم تسجيل قيمة البضاعة الافتتاحية بالفعل')
+  ensure(!rows.some(r=>r!==prev&&r.businessDay<e.businessDay),'تاريخ البداية بعد حركات مسجلة')
+ }else{
+  ensure(rows.length&&e.businessDay>=rows[0].businessDay,'سجّل قيمة البداية أولًا وراجع تاريخ الحركة')
+ }
+ if(e.kind==='shift')ensure(!rows.some(r=>r!==prev&&r.kind==='shift'&&r.businessDay===e.businessDay&&r.name.trim()===e.name.trim()),'الوردية مسجلة بالفعل في هذا اليوم. اختر اسمًا مختلفًا أو راجع الحركة')
+ const row={id:e.id,kind:e.kind,businessDay:e.businessDay,name:e.name.trim(),amount:e.amount,note:e.note,operator,time:e.time}
+ const append=!prev&&m.bookLastDay!==undefined&&e.businessDay>=m.bookLastDay
+ const next=append?rows:prev?rows.map(r=>r===prev?row:r):rows.concat(row)
+ const {history,balance}=append?{history:[],balance:m.bookBalance+(e.kind==='shift'?-e.amount:e.amount)}:storeStatement(next)
+ ensure(balance>=0&&history.every(r=>r.balance>=0),'مبيعات الوردية أكبر من قيمة البضاعة المتاحة. راجع التوريدات والتاريخ')
+ ensure(Number.isSafeInteger(balance),'تجاوزت قيمة المحل الحد المسموح')
+ if(e.kind==='supply'){
+  ensure(!m.staff.size||can(m.staff.get(e.actor),'stock'),'تحتاج صلاحية المخزون للنقل إلى المحل')
+  const p=m.goods.get(e.key),transfer=storeTransfer(p,e.qty,e.carton)
+  ensure(Object.keys(transfer).every(k=>transfer[k]===e[k]),'بيانات الصنف أو سعر البيع اتغيّرت. راجع التوريد')
+  Object.assign(row,transfer)
+  take(p,e.qty*e.factor)
+ }
+ if(append)rows.push(row)
+ m.bookBalance=balance
+ m.bookLastDay=append?row.businessDay:history.at(-1).businessDay
+ m.storeBook=next
+ audit(m,e,'المحل · '+row.name,diff(prev,row,['businessDay','name','amount','qty','price','note']))
+}
 export function valid(e){
   if(!e||!str(e.id)||!Number.isSafeInteger(e.time)||e.time<=0||e.time>=8640000000000000)return false
   if(e.actor!==undefined&&(!str(e.actor)||!encoded(e.signature,88)))return false
   if(e.shift!==undefined&&!str(e.shift)||e.device!==undefined&&!str(e.device))return false
   switch(e.type){
+    case 'storeBook':return validStoreEntry(e)
     case 'staff':return str(e.key)&&str(e.name)&&validAccess(e)&&typeof e.active==='boolean'&&
       authFields(e.auth)
     case 'recovery':return str(e.actor)&&authFields(e.auth)
@@ -356,6 +421,7 @@ function apply(m,e,verify){
   const {goods,people,staff,shifts,active}=m
   const operator=staff.get(e.actor)?.name||m.shop.owner
   switch(e.type){
+    case 'storeBook':return recordStoreEntry(m,e,operator)
     case 'staff':return member(m,e)
     case 'recovery':
       ensure(m.staff.get(e.actor)?.role==='manager','الأدمن الرئيسي فقط')
@@ -562,7 +628,7 @@ function apply(m,e,verify){
 // Replay in server order. Pending conflicts are visible to the manager without
 // corrupting the authoritative balances or stopping unrelated tills.
 export function project(events,{verify,allowConflicts=false}={}){
-  const m={versions:new Map(),issues:new Map(),reviewed:new Set(),codes:new Map(),blocked:new Set(),audit:[],shop:{name:'متجري',owner:'المدير'},goods:new Map(),people:new Map(),journal:[],staff:new Map(),shifts:new Map(),active:new Map(),invoices:new Map(),conflicts:[]}
+  const m={storeBook:[],versions:new Map(),issues:new Map(),reviewed:new Set(),codes:new Map(),blocked:new Set(),audit:[],shop:{name:'متجري',owner:'المدير'},goods:new Map(),people:new Map(),journal:[],staff:new Map(),shifts:new Map(),active:new Map(),invoices:new Map(),conflicts:[]}
   for(const e of events){
     try{apply(m,e,verify)}
     catch(error){
@@ -598,7 +664,7 @@ export function appendEvent(m,e,verify){
     }
     m.journal.splice(lo,0,row)
   }
-  if(['sale','buy','count','waste','refund','party','product','productStatus'].includes(e.type))reindex(m)
+  if(e.type==='storeBook'&&e.kind==='supply'||['sale','buy','count','waste','refund','party','product','productStatus'].includes(e.type))reindex(m)
   return m
 }
 // Cash paid to a supplier leaves the drawer. The statement shows that

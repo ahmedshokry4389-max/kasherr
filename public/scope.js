@@ -62,7 +62,7 @@ export function employeeView(m,user,device,seq){
     if(has('allShifts')||has('shifts')&&s.actor===user.key)shifts.push({...s,rows:s.rows.map(r=>r.id)})
     else if(s.device===device&&!s.close)shifts.push({id:s.id,device,actor:s.actor,operator:s.operator,rows:[]})
   }
-  return {seq,user,products,archived,parties,shifts,journal,shop:{name:m.shop.name,owner:m.shop.owner,appearance:m.shop.appearance}}
+  return {seq,user,products,archived,parties,shifts,journal,...(has('storeBook')?{storeBook:m.storeBook}:{}),shop:{name:m.shop.name,owner:m.shop.owner,appearance:m.shop.appearance}}
 }
 
 // Reconstruct shared references (invoice/shift rows and live balances) so that
@@ -72,6 +72,7 @@ export function fromEmployeeView(view,pending){
   if(!user?.active||isAdmin(user))throw Error('تعذّر تحميل صلاحيات الموظف')
   const m=project([])
   m.shop=shop
+  m.storeBook=structuredClone(view.storeBook||[])
   m.staff.set(user.key,user)
   for(const p of products.concat(archived)){
     m.goods.set(p.key,p)

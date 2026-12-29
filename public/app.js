@@ -1,7 +1,7 @@
 import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
 import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
-import {stamp,uid,day,refundQuote,percentageDiscount,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validInvoiceQty,cartonText,cartonQuantity,fractional,cartonEntry,partyStatement,supplierTotals} from './model.js'
+import {stamp,uid,day,refundQuote,percentageDiscount,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validInvoiceQty,cartonText,cartonQuantity,fractional,cartonEntry,partyStatement,supplierTotals,storeStatement,storeTransfer} from './model.js'
 import * as db from './storage.js'
 import {art} from './art.js'
 import {icons} from './icons.js'
@@ -47,7 +47,7 @@ function table(heads,rows){
  <tbody>${rows.map(row=>`<tr>${row.map((cell,i)=>`<td data-col="${labels[i]||''}">${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
 }
 const nav={
- home:['الرئيسية','layout-dashboard'],sale:['المبيعات','shopping-cart'],buy:['المشتريات','shopping-bag'],stock:['المخزون','boxes'],accounts:['الحسابات','wallet'],customers:['العملاء','users'],suppliers:['الموردون','truck'],counts:['الجرد','clipboard-check'],reports:['التقارير','chart-column'],returns:['المرتجعات','rotate-ccw'],shifts:['ورديات الخزنة','banknote'],team:['الموظفون','badge-check'],settings:['الإعدادات','settings'],help:['المساعدة','circle-help']}
+ home:['الرئيسية','layout-dashboard'],sale:['المبيعات','shopping-cart'],buy:['المشتريات','shopping-bag'],stock:['المخزون','boxes'],storeBook:['المحل','store'],accounts:['الحسابات','wallet'],customers:['العملاء','users'],suppliers:['الموردون','truck'],counts:['الجرد','clipboard-check'],reports:['التقارير','chart-column'],returns:['المرتجعات','rotate-ccw'],shifts:['ورديات الخزنة','banknote'],team:['الموظفون','badge-check'],settings:['الإعدادات','settings'],help:['المساعدة','circle-help']}
 const modules=[
  ['sale','المبيعات','الكاشير','green'],['buy','المشتريات','فواتير الشراء','orange'],['stock','المخزون','إدارة الأصناف','blue'],['accounts','الحسابات','الأرباح والمصروفات','purple'],
  ['customers','العملاء','حسابات العملاء','sky'],['suppliers','الموردون','حسابات الموردين','gold'],['counts','الجرد','مطابقة المخزون','teal'],['reports','التقارير','اليومية والشهرية','red']]
@@ -203,7 +203,7 @@ function navItem(k){
 }
 function navigation(){
  const groups=[
-  ['العمليات',['sale','buy','stock','counts','returns']],
+  ['العمليات',['sale','buy','stock','storeBook','counts','returns']],
   ['الحسابات والتقارير',['accounts','customers','suppliers','shifts','reports']],
   ['الإدارة',['team','settings','help']]
  ]
@@ -336,6 +336,7 @@ const showingDeleted=()=>view==='stock'&&filter==='archived'&&canDeleteProduct()
 function stockActions(p){
  if(p.archived)return btn('restoreProduct','استرجاع','rotate-ccw','link',p.key)
  return '<div class="stockActions">'+
+  (has('storeBook')&&m.storeBook.length&&p.stock>0?btn('moveToStore','نقل للمحل','store','link moveToStore',p.key):'')+
   (has('product')?ib('edit','pencil','تعديل',p.key):'')+
   (has('waste')&&p.stock>0?btn('waste','تالف / هالك','','link danger',p.key):'')+
   (canDeleteProduct()?btn('deleteProduct','حذف','trash-2','link danger',p.key):'')+'</div>'
@@ -507,6 +508,79 @@ function expenseDialog(key){
   ${field('البند','name',name,'text',name?'required':'required autofocus')}
   ${number('قيمة المصروف بالجنيه','amount','','.01','.01')}${reuse}</div>`,'expense','حفظ المصروف')
  if(preset)modal.querySelector('[name=amount]').focus()
+}
+const bookKinds={opening:'بضاعة البداية',supply:'توريد من المخزن',shift:'وردية'}
+let bookDay='',bookLimit=40
+function storeBook(){
+ const started=m.storeBook.length>0
+ const actions=started?(has('stock')?btn('go','توريد من المخزن','boxes','btn ghost','stock'):'')+btn('bookEntry','تسجيل وردية','plus','btn primary','shift'):''
+ const title=heading('المحل','قيمة البضاعة بسعر البيع ومبيعات كل وردية',actions)
+ if(!started)return title+`<section class="card bookStart stack"><div class="badge blue">${icon('store',26)}</div>
+ <h2>قيمة البضاعة الموجودة في المحل</h2>
+ <p>اجمع قيمة البضاعة بسعر البيع وسجّل الإجمالي مرة واحدة. بعد كده اختَر «نقل للمحل» بجوار الصنف في المخزون وسجّل مبيعات كل وردية هنا.</p>
+ ${btn('bookEntry','تسجيل قيمة البداية','plus','btn primary','opening')}
+ <small>قيمة البداية لا تخصم من المخزن. مبيعات الورديات مستقلة عن فواتير الكاشير.</small></section>`
+ const {opening,supply,sold,balance,history}=storeStatement(m.storeBook)
+ const tiles=[['قيمة البداية',opening,'store','blue'],['توريدات المخزن',supply,'boxes','purple'],['مبيعات الورديات',sold,'shopping-cart','orange'],['البضاعة المتبقية',balance,'wallet','green']]
+ const rows=history.filter(r=>!bookDay||r.businessDay===bookDay).reverse()
+ const shifts=rows.filter(r=>r.kind==='shift')
+ const sales=shifts.reduce((a,r)=>a+r.amount,0)
+ const incoming=rows.filter(r=>r.kind==='supply').reduce((a,r)=>a+r.amount,0)
+ const filter=`<div class="tools"><label for="bookDay">التاريخ</label><input aria-label="تاريخ حركات المحل" type="date" id="bookDay" value="${esc(bookDay)}" max="${daysAgo(0)}">
+ ${btn('bookFilter','اليوم','','link','today')}${btn('bookFilter','الكل','','link','all')}</div>`
+ const entries=rows.slice(0,bookLimit).map(r=>{
+  const shift=r.kind==='shift',transfer=r.kind==='supply'
+  const desc=transfer?`<small>${quantityLabel(r.qty,r.unit)} × ${cash(r.price)}${r.carton?' · '+r.factor+' قطعة بالكرتونة':''}</small>`:''
+  return [`<bdi>${esc(r.businessDay)}</bdi><small>${esc(r.operator)} · ${time(r.time)}</small>`,
+    pill(bookKinds[r.kind],shift?'orange':transfer?'purple':'blue')+(shift||transfer?' '+esc(r.name):'')+desc+(r.note?'<small>'+esc(r.note)+'</small>':''),
+    shift?'—':cash(r.amount),shift?cash(r.amount):'—','<strong>'+cash(r.balance)+'</strong>',...(admin()?[transfer?'':ib('bookEdit','pencil','تعديل',r.id)]:[])]
+ })
+ return title+`<div class="grid metrics">${tiles.map(([label,n,i,c])=>`<div class="card metric ${c}"><div class="metricTop"><span class="badge">${icon(i)}</span>${label}</div>
+ <div class="metricRow"><b>${cash(n)}</b></div></div>`).join('')}</div>
+ <p class="bookHint">الباقي = قيمة البداية + توريدات المخزن − مبيعات الورديات المسجّلة يدويًا. فواتير الكاشير لا تدخل في حساب المحل.</p>`+
+ panel('سجل المحل',filter,`<div class="bookSummary">
+ <span>${bookDay?'ورديات اليوم المحدد':'كل الورديات'} <b>${shifts.length}</b></span>
+ <span>التوريدات <b>${cash(incoming)}</b></span><span>المبيعات <b>${cash(sales)}</b></span></div>`+
+ table(['التاريخ / المسجّل','الحركة','بضاعة مضافة','المبيعات','الباقي بعدها',...(admin()?['']:[])],entries)+
+ (rows.length>bookLimit?btn('bookMore','عرض المزيد','','btn ghost'):''),'bookLog')
+}
+function bookForm(kind,row,p){
+ const shift=kind==='shift',opening=kind==='opening',transfer=kind==='supply'
+ if(!opening&&!m.storeBook.length)throw Error('سجّل قيمة البداية من قائمة المحل أولًا')
+ if(transfer&&(!p||p.archived||p.stock<=0))throw Error('الصنف غير متاح للنقل')
+ const min=opening?'':m.storeBook[0].businessDay
+ const label=shift?'إجمالي مبيعات الوردية بالجنيه':'قيمة البضاعة بسعر البيع بالجنيه'
+ const fields=transfer?`<input type="hidden" name="key" value="${esc(p.key)}"><input type="hidden" name="version" value="${esc(p.id)}">
+ <strong>${esc(p.name)} · المتاح ${quantityLabel(p.stock,p.unit)}</strong>
+ <div class="fields"><label>الوحدة<select name="unit">${options([['single',unitName(p.unit)],...(p.packSize?[['carton','كرتونة × '+p.packSize]]:[])],'single')}</select></label>
+ ${number('الكمية','qty',1,fractional(p.unit)?'.001':'1',fractional(p.unit)?'.001':'1')}</div>`:
+ number(label,'amount',row?row.amount/100:'')
+ dialog(row?'تعديل '+bookKinds[kind]:shift?'تسجيل وردية':transfer?'نقل من المخزن للمحل':bookKinds.opening,`<div class="stack">
+ <input type="hidden" name="kind" value="${kind}"><input type="hidden" name="rev" value="${esc(row?.id)}">
+ ${field('التاريخ','businessDay',row?.businessDay||daysAgo(0),'date',`required max="${daysAgo(0)}" ${min?'min="'+min+'"':''}`)}
+ ${shift?field('اسم الوردية','name',row?.name,'text','required placeholder="مثلاً صباحية أو مسائية"'):''}
+ ${fields}
+ ${field('ملاحظات','note',row?.note)}
+ <div class="notice" id="bookPreview" role="status"></div>
+ </div>`,'storeBook',row?'حفظ التعديل':transfer?'تأكيد النقل':'تسجيل')
+ previewBook()
+}
+function bookTransferData(d){
+ const p=m.goods.get(d.key)
+ if(!p||p.id!==d.version)throw Error('راجع الصنف بعد تحديث المخزون')
+ return storeTransfer(p,Math.round(Number(d.qty)*1000),d.unit==='carton')
+}
+function previewBook(){
+ const form=modal.querySelector('[data-form=storeBook]'),d=Object.fromEntries(new FormData(form))
+ const prev=m.storeBook.find(r=>r.id===d.rev)
+ const box=$('#bookPreview')
+ try{
+  const transfer=d.kind==='supply'?bookTransferData(d):null
+  const n=transfer?transfer.amount:amount(d.amount)
+  const balance=storeStatement(m.storeBook).balance+(n-(prev?.amount||0))*(d.kind==='shift'?-1:1)
+  box.innerHTML=(transfer?'سعر البيع '+cash(transfer.price)+' · قيمة التوريد '+cash(n)+'<br>سيُخصم من المخزن '+quantityLabel(transfer.qty*transfer.factor,m.goods.get(transfer.key).unit)+'<br>':'')+
+   (balance<0?'المبيعات أكبر من قيمة البضاعة المتاحة':'قيمة البضاعة بعد الحفظ <b>'+cash(balance)+'</b>')
+ }catch(err){box.textContent=err.message}
 }
 function accounts(){
  const rows=inPeriod(m.journal,range)
@@ -1129,6 +1203,7 @@ function showAudit(){
 }
 function auditResults(query,limit=100){
  const labels={phone:'الهاتف',owner:'المدير',name:'الاسم',active:'حالة الحساب',role:'الدور',permissions:'الصلاحيات',password:'كلمة المرور',recovery:'الاسترجاع',device:'الربط',resolve:'مراجعة',close:'إغلاق وردية',code:'الباركود',packCode:'باركود الكرتونة',packSize:'عدد القطع',packPrice:'قطاعي الكرتونة',packWholesale:'جملة الكرتونة',packCost:'تكلفة الكرتونة',price:'سعر القطاعي',wholesale:'سعر الجملة',unit:'وحدة المخزون',category:'القسم',cost:'تكلفة الوحدة',stock:'تسوية المخزون',waste:'التالف والهالك',override:'سعر البيع بالفاتورة',min:'حد التنبيه',expiry:'تاريخ انتهاء رصيد البداية'}
+ Object.assign(labels,{businessDay:'تاريخ المحل',amount:'القيمة',qty:'الكمية',note:'الملاحظات'})
  labels.productStatus='حالة الصنف'
  labels.discount='خصم الفاتورة'
  labels.primary='اللون الأساسي'
@@ -1136,10 +1211,11 @@ function auditResults(query,limit=100){
  labels.logo='شعار المتجر'
  const display=(k,v)=>{
    if(v==null||v==='')return '—'
+   if(k==='qty')return String(qty(v))
    if(k==='permissions')return v.map(x=>rules.find(r=>r[0]===x)?.[1]||x).join('، ')
    if(k==='role')return ({manager:'الأدمن الرئيسي',admin:'أدمن',cashier:'كاشير',employee:'موظف'})[v]||v
    if(k==='active')return v?'نشط':'متوقف'
-   if(['price','packPrice','wholesale','packWholesale','cost','packCost','override','discount'].includes(k))return money(v)+' ج.م'
+   if(['amount','price','packPrice','wholesale','packWholesale','cost','packCost','override','discount'].includes(k))return money(v)+' ج.م'
    return String(v)
  }
  const rows=[]
@@ -1192,6 +1268,7 @@ function help(){
  <h2>الدفع والخصم</h2><p>«نقدي» يسجّل المبلغ في الدرج. «بطاقة» يسجّل التحصيل أو الرد خارج الدرج بعد تنفيذه على الماكينة. اختر «آجل» لتحميل كامل الفاتورة على العميل أو «دفع جزئي» وأدخل الجزء النقدي عند التأكيد. لتحصيل الباقي افتح «العملاء» واضغط «سداد». خصم البيع بالجنيه أو بالنسبة متاح لمن يملك صلاحية تغيير السعر، ويُراعى في المرتجعات.</p>
  <h2>سجل تعاملات العميل</h2><p>من «العملاء» اضغط اسم العميل لمراجعة مشترياته وسداداته ومرتجعاته والرصيد بعد كل حركة. حدّد التواريخ لطباعة كشف الفترة أو اضغط رقم الحركة لعرض تفاصيلها. اختَر اسم العميل عند البيع النقدي أيضًا عشان تظهر الفاتورة في سجله.</p>
  <h2>حسابات الموردين</h2><p>اختر اسم المورد في فاتورة الشراء حتى لو هتدفع بالكامل. اختر نقدي أو بطاقة أو آجل أو دفع جزئي. في الدفع الجزئي أدخل ما دفعته نقدًا عند التأكيد. اختر خصمًا بالجنيه أو بالنسبة لتخفيض تكلفة الشراء والمستحق للمورد. من «الموردون» اضغط اسم المورد لعرض المشتريات والدفعات والمرتجعات والرصيد بعد كل حركة. حدّد الفترة للطباعة أو اختر «سداد للمورد» لدفع جزء من المستحق الحالي أو كله.</p>
+ <h2>المحل</h2><p>سجّل قيمة بضاعة المحل بسعر البيع مرة واحدة بعد الجرد. من المخزون اضغط «نقل للمحل» عند الصنف، واختر الوحدة والكمية. تُخصم الكمية من المخزن وتُضاف قيمتها بسعر القطاعي للمحل. سجّل إجمالي مبيعات كل وردية يدويًا مرة واحدة. الحساب مستقل عن فواتير الكاشير والخزنة.</p>
  <h2>المصروفات الثابتة</h2><p>من الحسابات اختَر بندًا مثل الإيجار أو الكهرباء، وأدخل المبلغ أو استخدم آخر قيمة بعد مراجعة تاريخها. اضغط «حفظ المصروف» لتسجيله مرة واحدة. مفيش خصم تلقائي كل شهر. لأي بند تاني اضغط «تسجيل مصروف» واكتب اسمه.</p>
  <h2>المشتريات والحسابات</h2><p>تُحسب تكلفة البيع والتالف من الدفعات حسب تاريخ الصلاحية، مع توزيع تكلفة الكرتونة على القطع. يُعرض آخر سعر شراء في بطاقة الصنف. اضغط على اسم العميل أو المورد لمراجعة الحركات. تُخصم المصروفات من الربح، وسداد الديون يغيّر الرصيد فقط.</p>
  <h2>حماية الحساب</h2><p>بعد تفعيل الأدمن الرئيسي، أنشئ رمز الاسترجاع من الإعدادات واحتفظ به في مكان آمن خارج المتصفح. زر نسيت كلمة مرور الأدمن يظهر بعد تفعيل الرمز.</p>
@@ -1206,7 +1283,7 @@ function render(){
  if(!allowed(view))view=startView()
   if(isPos())loadDesk(view)
  layout()
- main.innerHTML=(reviewCount()?conflictBanner():'')+({shifts,team,returns:returnPage,home,sale:pos,buy:pos,stock,counts:stock,customers:people,suppliers:people,accounts,reports,settings,help})[view]()
+ main.innerHTML=(reviewCount()?conflictBanner():'')+({storeBook,shifts,team,returns:returnPage,home,sale:pos,buy:pos,stock,counts:stock,customers:people,suppliers:people,accounts,reports,settings,help})[view]()
 }
 function refresh(changed){
  if(changed){
@@ -1249,6 +1326,7 @@ function go(next,f=''){
  modal.close()
  document.body.classList.remove('open')
  if(!allowed(next))return toast('تحتاج إلى صلاحيات المدير')
+ if(next==='storeBook'){bookDay='';bookLimit=40}
  view=next;historyView=null;reportPage=0;query='';filter=f
  render()
  window.scrollTo(0,0)
@@ -1269,6 +1347,8 @@ function showError(e){
  }else toast(msg)
 }
 function mayAct(a,id){
+ if(a==='moveToStore')return view==='stock'&&has('stock')&&has('storeBook')
+ if(['bookEntry','bookFilter','bookMore'].includes(a))return view==='storeBook'&&has('storeBook')
  if(a==='reuseExpense')return has('expense')
  if(['historyPage','historyBack','historyReset'].includes(a))return !!historyParty()
  if(a==='payment')return isPos()&&has(view)&&(['cash','card'].includes(id)||canDefer())
@@ -1298,6 +1378,15 @@ async function action(a,id){
  const p=m.goods.get(id),person=m.people.get(id)
  switch(a){
  case 'staffSignIn':if(freshDevice()&&localHost)return dialog('دخول موظف المحل',employeeFields(true),'employeeLogin','تسجيل الدخول');return
+ case 'moveToStore':return bookForm('supply',null,p)
+ case 'bookEntry':return bookForm(id)
+ case 'bookEdit':{
+  const row=m.storeBook.find(r=>r.id===id)
+  if(!row)throw Error('تغيرت الحركة. راجع سجل المحل')
+  return bookForm(row.kind,row)
+ }
+ case 'bookFilter':bookDay=id==='today'?daysAgo(0):'';bookLimit=40;render();return
+ case 'bookMore':bookLimit+=40;render();return
  case 'page':reportPage=+id;render();return
   case 'go':return go(id)
  case 'logout':resetSession();return render()
@@ -1455,6 +1544,7 @@ document.addEventListener('click',ev=>{
  if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
 })
 document.addEventListener('input',e=>{
+ if(e.target.closest('[data-form=storeBook]'))return previewBook()
  if(e.target.id==='saleDiscount'&&isPos()){
   const input=e.target
   const value=input.validity.badInput||input.validity.stepMismatch?-1:amount(input.value)
@@ -1485,6 +1575,7 @@ document.addEventListener('change',async e=>{
  try{
   if(el.name==='profile')applyProfile(el.form,el.value)
   if(el.name==='right')changeRight(el)
+  if(el.id==='bookDay'){bookDay=el.value;bookLimit=40;render();return}
   if(el.id==='range'){range=+el.value;render()}
   if((el.name==='historyFrom'||el.name==='historyTo')&&historyParty()){
    historyView[el.name==='historyFrom'?'from':'to']=el.value
@@ -1644,7 +1735,7 @@ document.addEventListener('submit',async e=>{
    if(innerWidth>850)$('#query').focus()
    return
   }
-  if(!admin()&&!['login','recover','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
+  if(!admin()&&!['login','recover','storeBook','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
   switch(type){
    case 'recover':{
     if(!m.recovery||d.password!==d.confirm)throw Error('تأكد من رمز الاسترجاع وتطابق كلمتي المرور')
@@ -1697,6 +1788,14 @@ document.addEventListener('submit',async e=>{
    case 'link':
     if(await db.link(d.url.trim(),d.key.trim(),d.terminal)){render();await db.sync(refresh);toast(db.error||'تم ربط الجهاز')}
     return
+   case 'storeBook':{
+    const transfer=d.kind==='supply'
+    if(!has('storeBook')||d.rev&&!admin()||(transfer?view!=='stock'||!has('stock'):view!=='storeBook'))throw Error('ليست لديك صلاحية هذه الحركة')
+    if(d.businessDay>daysAgo(0))throw Error('اختر اليوم أو تاريخًا سابقًا')
+    const data=transfer?bookTransferData(d):{name:d.kind==='shift'?d.name.trim():bookKinds[d.kind],amount:amount(d.amount)}
+    event=stamp('storeBook',{kind:d.kind,...data,businessDay:d.businessDay,note:d.note.trim(),...(d.rev?{rev:d.rev}:{})})
+    break
+   }
    case 'expense':event=stamp('expense',{name:d.name.trim(),amount:amount(d.amount)});break
    case 'pay':event=stamp('payment',{party:d.id,amount:amount(d.amount)});break
    case 'party':event=stamp('party',{key:d.id||uid(),kind:kind(),name:d.name.trim(),phone:d.phone.trim()});break
@@ -1729,6 +1828,7 @@ document.addEventListener('submit',async e=>{
   }
   await db.add(event,session)
   modal.close()
+  if(type==='storeBook'){bookDay='';bookLimit=40}
   if(type==='party'&&isPos()){parties[view]=event.key;saveDesk()}
   if(type==='invoice'){setDraft(view,freshDraft());saveDesk();query=''}
   render()
@@ -1741,6 +1841,7 @@ document.addEventListener('submit',async e=>{
    receipt(event.id)
    if(type==='invoice'&&form.dataset.print==='yes')await printCurrent()
   }
+  else if(type==='storeBook'&&event.kind==='supply')toast('تم النقل للمحل بقيمة '+money(event.amount)+' ج.م')
   else if(type==='productStatus')toast(event.archived?'تم نقل الصنف إلى المحذوفات':'تم استرجاع الصنف إلى المخزون')
   else if(nextReport)tillReport(nextReport)
   else toast('تم الحفظ')

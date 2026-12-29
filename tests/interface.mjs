@@ -66,7 +66,7 @@ try{
  await page.waitForSelector('.metric')
  await page.evaluate(()=>document.fonts.ready.then(()=>true))
  const pages=await page.locator('nav [data-id]').evaluateAll(links=>links.map(l=>l.dataset.id))
- assert.equal(new Set(pages).size,14)
+ assert.equal(new Set(pages).size,15)
  for(const [width,height] of [[1366,900],[360,800],[768,960],[320,710],[1092,720]]){
   await page.setViewportSize({width,height})
   if(width===360){
@@ -78,6 +78,41 @@ try{
   }
   for(const id of pages){
    await nav(id)
+   if(id==='storeBook'&&width===1366){
+    const saveEntry=async(kind,value,name)=>{
+     await page.click('[data-a=bookEntry][data-id='+kind+']')
+     await page.fill('dialog [name=amount]',value)
+     if(name){
+      await page.fill('dialog [name=name]',name)
+     }
+     await page.click('dialog form button.primary')
+     await page.waitForSelector('dialog',{state:'hidden',timeout:6000})
+    }
+    await capture('book-start')
+    await saveEntry('opening','15000')
+    await page.click('[data-a=go][data-id=stock].btn')
+    await page.click('[data-a=moveToStore][data-id="1"]')
+    await page.selectOption('dialog [name=unit]','carton')
+    await page.fill('dialog [name=qty]','2')
+    assert.match(await page.innerText('#bookPreview'),/2,040.00/)
+    await capture('book-transfer')
+    await page.click('dialog form button.primary')
+    await page.waitForSelector('dialog',{state:'hidden',timeout:6000})
+    assert.equal(await page.evaluate(async()=> (await import('/storage.js')).snapshot().goods.get('1').stock),90000)
+    await nav('storeBook')
+    await saveEntry('shift','2100','صباحية')
+    await saveEntry('shift','1200','مسائية')
+    assert.equal(await page.innerText('.metric:last-child .metricRow bdi'),'13,740.00')
+    assert.match(await page.innerText('.bookSummary'),/3,300.00/)
+    await page.locator('[data-a=bookEdit]').first().click()
+    await page.fill('dialog [name=amount]','1250')
+    await page.click('dialog form button.primary')
+    await page.waitForSelector('dialog',{state:'hidden',timeout:6000})
+    await page.click('[data-a=bookFilter][data-id=today]')
+    assert.equal(await page.locator('.bookLog tbody tr').count(),4)
+    assert.equal(await page.innerText('.metric:last-child .metricRow bdi'),'13,690.00')
+    await page.waitForSelector('#toast.show',{state:'detached'})
+   }
    if(width===1366&&['sale','buy','stock','counts'].includes(id)){
     const invoice=id==='sale'||id==='buy'
     if(invoice)await page.click('#query')

@@ -23,6 +23,7 @@ export const groups=[
   ['الخزنة والتقارير','wallet',[
     ['shifts','فتح وإغلاق ورديته'],
     ['allShifts','عرض ورديات الجميع وإغلاق وردية الجهاز',['shifts']],
+    ['storeBook','تسجيل ومراجعة حساب المحل'],
     ['expense','تسجيل المصروفات'],
     ['accounts','عرض الأرباح والأرصدة والمصروفات'],
     ['reports','تقارير المبيعات والحركات المسموح بها']
@@ -62,7 +63,7 @@ export function canManage(actor,target){
 }
 export function requiredRight(m,e){
   switch(e.type){
-    case 'sale':case 'buy':case 'product':case 'waste':case 'expense':return e.type
+    case 'sale':case 'buy':case 'product':case 'waste':case 'storeBook':case 'expense':return e.type
     case 'party':return e.kind==='customer'?'customers':'suppliers'
     case 'payment':return m.people.get(e.party)?.kind==='customer'?'collect':'settle'
     case 'count':return 'counts'

@@ -6,11 +6,33 @@ import {join} from 'node:path'
 import {once} from 'node:events'
 import {makeServer} from '../server.js'
 import {employeeView,fromEmployeeView} from '../public/scope.js'
-import {stamp,valid,project,stats,partyStatement,supplierTotals,day} from '../public/model.js'
+import {stamp,valid,project,stats,partyStatement,supplierTotals,day,storeStatement,storeTransfer} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'وزن',category:'خضار',code:'001',unit:'كجم',open:1000,min:500,cost:1500,price:2300})
 const customer=stamp('party',{key:'c',kind:'customer',name:'محمد',phone:''})
 const item={key:'p',name:'وزن',unit:'كجم',qty:500,cost:1500,price:2300}
 const sale=stamp('sale',{party:'c',paid:1000,lines:[item]})
+test('shop transfers consume warehouse stock once and manual shifts stay outside the till',()=>{
+ const p=stamp('product',{key:'oil',name:'زيت',category:'بقالة',code:'7',unit:'قطعة',open:24000,min:0,cost:500,price:1000,packSize:12,packPrice:10500})
+ const first=stamp('storeBook',{businessDay:'2026-12-20',kind:'opening',name:'بداية',note:'',amount:100000})
+ const transfer=stamp('storeBook',{kind:'supply',businessDay:'2026-12-21',note:'',...storeTransfer(project([p]).goods.get('oil'),1000,true)})
+ const shift=stamp('storeBook',{kind:'shift',businessDay:'2026-12-21',name:'صباحية',note:'',amount:30000})
+ const events=[p,first,transfer,shift]
+ assert.ok([first,transfer,shift].every(valid))
+ const m=project(events)
+ assert.equal(storeStatement(m.storeBook).balance,80500)
+ assert.equal(m.goods.get('oil').stock,12000)
+ assert.equal(m.journal.length,0)
+ assert.throws(()=>project([...events,stamp('storeBook',shift)]),/الوردية/)
+ assert.throws(()=>project([...events,stamp('storeBook',first)]),/الافتتاحية/)
+ assert.throws(()=>project([...events,stamp('storeBook',{...transfer,price:1,amount:1})]),/سعر البيع/)
+ assert.throws(()=>storeTransfer(m.goods.get('oil'),2000,true),/رصيد المخزن/)
+ const edited=stamp('storeBook',{...shift,rev:shift.id,amount:40000})
+ assert.equal(storeStatement(project([...events,edited]).storeBook).balance,70500)
+ assert.throws(()=>project([...events,stamp('storeBook',{...shift,name:'ليل',businessDay:'2026-12-20',amount:100001})]),/أكبر/)
+ const clerk={active:true,key:'employee',role:'employee',permissions:['storeBook','stock']}
+ assert.equal(fromEmployeeView(employeeView(m,clerk,'till',2),[]).storeBook.length,3)
+ assert.equal(employeeView(m,{...clerk,permissions:['stock']},'till',2).storeBook,undefined)
+})
 test('store appearance survives a rename, follows the staff view and excludes invalid logo sources',()=>{
  const appearance={primary:'#117755',sidebar:'#102d61',logo:'data:image/png;base64,iVBORw0KGgoAAA=='}
  const branding=stamp('shop',{name:'متجري',owner:'المدير',appearance})
