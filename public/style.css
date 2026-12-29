@@ -741,6 +741,71 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .supplyActions{flex-wrap:wrap;gap:8px}
 .supplyActions [data-a=supplyCancel]{color:#b42342}
 #cancelSupply p{line-height:2}
+#modal:has(#shortages){width:min(840px,96vw)}
+#shortages .actions,.docActions{flex-wrap:wrap;gap:8px}
+.whats{background:#106b50;color:white}
+.whats:hover{background:#09513d}
+.autoSaved{color:var(--muted);font-size:11px}
+@media(max-width:700px){
+ .autoSaved{display:none}
+ #bar .mobileBrand{min-width:0;flex-shrink:1}
+ .heading .tools:has([data-a=shortages]),.customerHistory .heading .tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .heading .tools:has([data-a=shortages]) .btn,.customerHistory .heading .tools .btn{font-size:12px;white-space:normal;padding:6px;min-width:0}
+ .customerHistory .heading .tools .btn:last-child:nth-child(odd){grid-column:1/-1}
+ .billHead .autoSaved{display:none}
+ .docActions .btn,.supplyActions .btn,#shortages .actions .btn{padding:0 10px;min-height:38px;font-size:12px}
+ #shortages table :is(th,td){padding:5px 2px;font-size:11px;white-space:normal;overflow-wrap:anywhere}
+ #shortages table{table-layout:fixed}
+}
+@media screen{
+ :root[data-night]{
+  color-scheme:dark;--bg:#101925!important;--surface:#192738;--quiet:#203247;--ink:#edf4fd;--muted:#b4c4d6;
+  --field:#44596f;--line:#304156;--border:#354961;--tone-soft:#233a52;--tone-soft-hover:#2d465f;--tone-line:#405674;--tone-ink:#c9e3ff;
+  --shadow:0 2px 8px #060e1b26;
+ }
+ [data-night] :is(#bar,dialog,.historyTotals>div,.checkout,.itemSearch #results,.sampleInvoice,.actions,.login,.period,.chip,.buyOption,.settings .stack,.supplierBreakdown,.entryRow,.billParty,.invoice,.receipt,.savedDraft){
+  color:var(--ink);background-color:var(--surface)
+ }
+ [data-night] #modal:has(.invoice) .actions,[data-night] .salePOS .checkout{background:var(--surface)}
+ [data-night] :is(input:not([type=checkbox],[type=radio],[type=color]),select,.finder,.ghost,.searchbar,.unitTabs,.notice,th,.period,.historyTotals>div,.billTable tr.line:nth-child(even),.billTable .line .lineUnit,.supplierBreakdown dl,.bookSummary,.sampleInvoice,.user:hover,.avatar,.metricTop,.pick:hover){
+  background:var(--quiet);color:var(--ink)
+ }
+ [data-night] .metricTop{background:transparent}
+ [data-night] :is(.link,.ib,.searchbar,.ghost,.historyTotals strong,.unitTabs button,.itemName,.lineName .itemName,.pick,.mobileBrand,.salePOS .unitTabs button,.invoiceMeta bdi,.invoiceItems td,.invoiceHead strong,.invoiceHead h2,.metricRow,.invoiceSummary,.invoiceSummary strong,.invoiceSummary .invoiceTotal,.module strong,.settings h2,.billHead h2,.salePOS .stepper .ib){color:var(--ink)}
+ [data-night] :is(.link,.ib,.unitTabs button[aria-pressed=true],.historyTotals strong,.billParty .link){color:#99ceff}
+ [data-night] :is(.unitTabs [aria-pressed=true],.chip.selected,.saleMethods [aria-pressed=false],.billTable .line:hover,.itemSearch .pick:hover,tbody tr:hover,.ib:hover){background:#294461;color:#e3f2ff;border-color:#477095}
+ [data-night] :is(.danger,.error,.billTable .ib[data-a=remove],.supplyActions [data-a=supplyCancel]){color:#ff9ba9}
+ [data-night] :is(.stockName,.itemName .stockName,.pick .stockName){color:#70e6bd;background:#153e39}
+ [data-night] :is(.stockName.out,.itemName .stockName.out,.pick .stockName.out){color:#ffa4ae;background:#4f2835}
+ [data-night] :is(.invoiceHead,.invoiceItems th,.invoiceItems td,.invoiceSummary,.invoiceTotal){border-color:var(--field)}
+ [data-night] :is(.invoiceItems th,.invoiceSummary .invoiceTotal,.billTotal){background:#253e59;color:#eaf5ff}
+ [data-night] :is(.creditPreview,.notice.alert,.notice.alert strong){background:#4a3621;color:#ffdfaa}
+ [data-night] input::placeholder{color:#94a8bd}
+ [data-night] .nav.active{color:var(--ink);background:#ffffff23}
+ [data-night] .billTable input[aria-invalid=true]{background:#4d2833}
+ [data-night] .saleActions .ib{background:#4d2833;color:#ffabb8}
+ [data-night] .saleActions .btn:disabled{background:#32465c;color:#c0cede}
+ [data-night] .saleMethods button[aria-pressed=false]:hover{background:#375979}
+ [data-night] .invoiceMeta{color:var(--muted)}
+ [data-night] .searchbar kbd{background:#16202f}
+ [data-night] .module{background:linear-gradient(112deg,color-mix(in srgb,var(--color) 20%,var(--surface)),var(--surface) 75%)}
+ [data-night] .scroll td,[data-night] .scroll td:first-child,[data-night] .metricTop{color:var(--ink)}
+ [data-night] .card .metricTop{background:none}
+ [data-night] .scroll tr:hover td,[data-night] tr:hover td{background:var(--quiet)}
+ [data-night] :is(.scanBtn,.equivalent,.nav.active svg,.blue .badge,.badge.blue,.pill.blue,.pill:not([class*=" "]),.module.blue span,.pill.blue small,.quickExpense .badge){color:#9cd4ff}
+ [data-night] :is(.stockName,.stockName.out)::after{background:#111d28;color:inherit}
+ [data-night] .scroll td .link:not(.danger),[data-night] .scroll .link:not(.danger){color:#a8d7ff}
+ [data-night] :is(.bookSummary,.bookSummary b,.historyTotals bdi,.scroll td small,.metricRow small){color:var(--muted)}
+ [data-night] :is(.notice strong,.subtotal,.creditPreview,.bookStart strong){color:inherit}
+ [data-night] .billHead .pill,[data-night] .billTable .lineUnit,[data-night] .stockPack{color:#bedcff}
+ [data-night] .user strong,[data-night] .module strong,[data-night] .sectionTitle h2{color:var(--ink)}
+ [data-night] .mobileBrand{color:var(--ink)}
+ [data-night] .itemSearch #results,[data-night] .pick,[data-night] .itemSearch .pick,[data-night] form:has(.rightGrid) .actions{background:var(--surface);color:var(--ink)}
+ [data-night] .itemSearch .pick:hover,[data-night] .itemSearch .pick:focus{background:var(--quiet)}
+ [data-night] .stockActions .danger,[data-night] .stockActions [data-a=waste],[data-night] .stockActions [data-a=waste]:hover{background:#492b36;color:#ffb8bb}
+ [data-night] .stockActions [data-a=moveToStore]{color:#8feacf;background:#184840}
+ [data-night] .itemSearch .pick :is(small,span),[data-night] .user small{color:var(--muted)}
+}
 #modal:has(#supplySheet){width:min(890px,96vw)}
 #supplyMatches{display:flex;flex-wrap:wrap;gap:6px;max-height:112px;overflow:auto}
 #supplyMatches button{font-size:13px;min-height:36px;height:auto;white-space:normal;overflow-wrap:anywhere;padding:5px 10px}

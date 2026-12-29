@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {once} from 'node:events'
-import {mkdirSync,mkdtempSync,rmSync} from 'node:fs'
+import {readFileSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {makeServer} from '../server.js'
@@ -39,7 +39,7 @@ try{
   const {stamp,invoiceLine}=await import('/model.js')
   await db.add(stamp('shop',{name:'سوق النخيل',owner:'مدير الفرع'}))
   for(const [kind,name] of [['customer','عمر أحمد'],['supplier','شركة النيل للتوريدات']]){
-   await db.add(stamp('party',{kind,key:kind,name,phone:''}))
+   await db.add(stamp('party',{kind,key:kind,name,phone:'01000000000'}))
   }
   const goods=[
    ['لبن كامل الدسم','ألبان',42,35],['زيت ذرة','بقالة',85,72],['مياه معدنية','مشروبات',9,6],
@@ -269,6 +269,58 @@ try{
  await page.waitForSelector('#toast.show',{state:'detached'})
  await page.setViewportSize({width:360,height:800})
  await checkWidth('fractional cartons');await capture('carton-portions')
+ await page.click('[data-a=night]')
+ await page.fill('[data-qty="1"]','1/2')
+ await page.reload();await page.waitForSelector('.metric')
+ assert.ok(await page.locator('html[data-night]').count())
+ await nav('sale')
+ assert.equal(await page.inputValue('[data-qty="1"]'),'½')
+ await page.fill('#query','لبن')
+ await capture('night-search')
+ await page.click('.billHead h2')
+ await capture('night-sale')
+ await nav('stock')
+ await page.click('[data-a=shortages]')
+ assert.match(await page.innerText('#shortages'),/أرز بسمتي/)
+ await capture('night-shortages')
+ await page.click('#shortages [data-a=close]')
+ await page.click('[data-a=supplyOpen]')
+ assert.equal(await page.locator('.supplyLine').count(),0)
+ await page.fill('#supplyQuery','6200102');await page.press('#supplyQuery','Enter')
+ await page.fill('.supplyLine input','4')
+ await page.reload();await page.waitForSelector('.metric');await nav('stock')
+ await page.click('[data-a=supplyOpen]')
+ assert.equal(await page.inputValue('.supplyLine input'),'4')
+ await page.click('dialog .dialogHead [data-a=close]')
+ await page.setViewportSize({width:1366,height:900})
+ await nav('home');await capture('night-home')
+ await page.evaluate(()=>{window.open=url=>{window.sentUrl=url}})
+ await nav('customers')
+ await page.locator('[data-a=statement]').first().click()
+ await page.click('[data-a=whatsapp]')
+ const message=await page.evaluate(()=>new URL(window.sentUrl).searchParams.get('text'))
+ assert.match(message,/كشف حساب العميل/)
+ assert.equal(await page.evaluate(()=>new URL(window.sentUrl).pathname),'/201000000000')
+ assert.match(message,/صافي المبيعات/)
+ await nav('suppliers')
+ await page.locator('[data-a=statement]').first().click()
+ await capture('night-history')
+ const download=page.waitForEvent('download',{timeout:8000})
+ await page.click('[data-a=pdf]')
+ const file=await download
+ const bytes=readFileSync(await file.path())
+ assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
+ assert.match(bytes.subarray(-90).toString(),/%%EOF/)
+ if(output)await file.saveAs(join(output,'supplier.pdf'))
+ await page.locator('.historyRows [data-a=receipt]').first().click()
+ await page.click('dialog [data-a=whatsapp]')
+ assert.match(await page.evaluate(()=>new URL(window.sentUrl).searchParams.get('text')),/فاتورة شراء/)
+ await page.evaluate(()=>{Object.defineProperty(navigator,'canShare',{value:()=>true});Object.defineProperty(navigator,'share',{value:async data=>{window.shared=data.files[0].type}})})
+ await page.click('dialog [data-a=sharePdf]')
+ assert.equal(await page.evaluate(()=>window.shared),'application/pdf')
+ await capture('night-invoice')
+ await page.click('dialog .dialogHead [data-a=close]')
+ await page.click('[data-a=night]')
  assert.deepEqual(errors,[])
  assert.deepEqual(overflow,[])
 }finally{

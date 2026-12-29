@@ -1,3 +1,4 @@
+import {documentPdf,saveFile} from './documents.js'
 import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
 import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
@@ -134,6 +135,7 @@ const discountTitle=rate=>rate?'الخصم ('+rate/100+'٪)':'الخصم'
 function changePayment(method){
  if(!isPos()||!has(view)||!Object.hasOwn(tenders,method))return
  if(['credit','partial'].includes(method)&&!canDefer())throw Error('ليست لديك صلاحية البيع الآجل')
+ if(tender()!==method)delete desks[view].active.partial
  desks[view].active.method=method
  saveDesk()
  $('#basket').innerHTML=basket()
@@ -223,6 +225,12 @@ function syncStatus(){
     needsReview?'تم إرسال المقبول · '+needsReview+' للمراجعة':'تم إرسال كل الحركات'
   target.innerHTML=`${icon(symbol,21)}<div><strong>${label}</strong><small>${detail}</small></div>${icon('chevron-left',14)}`
 }
+function nightButton(){
+ const dark=document.documentElement.hasAttribute('data-night')
+ const label=dark?'الوضع النهاري':'الوضع الليلي'
+ return `<button type="button" class="ib night" data-a="night" title="${label}" aria-label="${label}" aria-pressed="${dark}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${dark?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>':'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>'}</svg></button>`
+}
+document.documentElement.toggleAttribute('data-night',localStorage.getItem('baqala-night')==='1')
 function layout(){
   $('#side').innerHTML=`<div class="brand">${shopMark(m.shop)}<div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div>${ib('menu','x','إغلاق القائمة')}</div>
     <nav aria-label="القائمة الرئيسية">${navigation()}</nav>
@@ -232,6 +240,7 @@ function layout(){
   ${!admin()?'':`<button class="searchbar" data-a="search">${icon('search',19)}<span>بحث عن صنف أو فاتورة...</span><kbd dir="ltr">Ctrl K</kbd></button>`}
   <div class="spacer"></div>
   ${has('shifts')&&currentShift()?btn('go','وردية مفتوحة','banknote','shiftFlag','shifts'):''}
+  ${nightButton()}
   ${!has('stock')?'':`<button class="bell ib" data-a="low" aria-label="تنبيهات المخزون">${icon('bell',22)}${m.low.length||expiring().length?'<i></i>':''}</button>
   `}
   ${operator()?ib('logout','log-out','تسجيل الخروج'):freshDevice()?btn('staffSignIn','تسجيل الدخول','users','btn primary'):''}
@@ -381,6 +390,52 @@ function supplyRevision(){
  const id=$('#supplySheet')?.dataset.rev
  return id?currentSupply(id):null
 }
+function saveSupplyDraft(){
+ const sheet=$('#supplySheet')
+ if(!sheet||sheet.dataset.rev)return
+ const key=deskKey('supply'),form=sheet.closest('form')
+ if(sheet.lastRaw!==localStorage.getItem(key))throw Error('مسودة التوريد اتغيّرت في نافذة أخرى. افتحها مرة تانية')
+ const rows=Array.from($('#supplyRows').children,row=>({key:row.dataset.key,carton:row.querySelector('select').value==='carton',value:row.querySelector('input').value,version:row.dataset.version}))
+ const raw=rows.length?JSON.stringify({id:sheet.dataset.draft,rows,note:form.elements.note.value,date:form.elements.businessDay.value}):null
+ if(raw===sheet.lastRaw)return
+ if(raw)localStorage.setItem(key,raw)
+ else localStorage.removeItem(key)
+ sheet.lastRaw=raw
+}
+function restoreSupplyDraft(){
+ const sheet=$('#supplySheet'),form=sheet.closest('form')
+ sheet.lastRaw=localStorage.getItem(deskKey('supply'))
+ const draft=JSON.parse(sheet.lastRaw)
+ sheet.dataset.draft=draft?.id||uid()
+ if(!draft)return
+ if(m.storeBook.some(r=>r.id===draft.id||r.invoiceId===draft.id)){
+  localStorage.removeItem(deskKey('supply'));sheet.lastRaw=null;sheet.dataset.draft=uid();return
+ }
+ form.elements.note.value=draft.note
+ form.elements.businessDay.value=draft.date
+ let changed=false
+ for(const l of draft.rows.reverse()){
+  const p=m.goods.get(l.key)
+  if(!listed(p)||l.carton&&!p.packSize){changed=true;continue}
+  if(p.id!==l.version)changed=true
+  supplyAdd(p,{carton:l.carton,qty:1000})
+  $('#supplyRows input').value=l.value
+ }
+ toast(changed?'استُعيدت المسودة مع تغيّر بعض الأصناف أو الأسعار. راجعها قبل التأكيد':'تمت استعادة مسودة التوريد')
+}
+function cacheTyping(el){
+ const index=Number(el.dataset.qty??el.dataset.price)
+ if(!isPos()||!cart()[index]||el.value===''||!el.validity.valid||+el.value>1e8)return
+ if(el.hasAttribute('data-price')){
+  if(isSale()&&!has('price'))return
+  cart()[index].price=amount(el.value)
+ }else{
+  try{setQuantity(index,el.type==='text'?cartonQuantity(el.value):Math.round(+el.value*1000))}
+  catch{return}
+ }
+ saveDesk()
+ updateInvoiceTotals()
+}
 function supplyForm(previous=null){
  if(previous)for(const l of previous.items){
   const p=m.goods.get(l.key)
@@ -397,9 +452,11 @@ function supplyForm(previous=null){
   <label>إضافة صنف<input id="supplyQuery" type="search" autocomplete="off" placeholder="ابحث بالاسم أو أدخل الباركود"></label>
   <div id="supplyMatches"></div>
   <div id="supplyRows"></div>
+  ${previous?'':'<small>مسودة محفوظة تلقائيًا على هذا الجهاز عند إضافة أصناف</small>'}
   <div id="supplySum" class="notice" role="status"></div>
  </div>`,'storeBook',previous?'حفظ التعديل':'تأكيد التوريد')
  if(previous)for(const l of [...previous.items].reverse())supplyAdd(m.goods.get(l.key),l)
+ else restoreSupplyDraft()
  supplySearch()
  supplyTotal()
  $('#supplyQuery').focus()
@@ -439,6 +496,7 @@ function supplyAdd(p,initial){
  $('#supplyQuery').focus()
 }
 function supplyTotal(){
+ try{saveSupplyDraft()}catch(err){$('#supplySum').textContent=err.message;modal.querySelector('button.primary').disabled=true;return null}
  const previous=supplyRevision(),prior=new Map(previous?.items.map(l=>[l.key,l]))
  const items=[]
  let error=''
@@ -471,7 +529,7 @@ function supplyReceipt(id){
   <div class="invoiceMeta"><div>رقم الفاتورة <bdi>${esc(short(r.invoiceId||id))}</bdi></div><div>التاريخ <bdi>${esc(r.businessDay)}</bdi> ${time(r.time)}</div><div>الموظف ${esc(r.operator)}</div><div>${esc(r.note)}</div></div>
   ${invoiceItems(r.items.map(l=>({...l,packSize:l.carton?l.factor:undefined})))}
   <footer class="invoiceSummary"><div class="invoiceTotal"><span>${r.cancelled?'قيمة الفاتورة الملغاة':'إجمالي التوريد'}</span><strong>${cash(r.cancelled?total(r.items):r.amount)}</strong></div></footer>
- </article><div class="actions supplyActions">${controls}${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
+ </article><div class="actions supplyActions">${controls}${exportButtons(id)}${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
  modal.scrollTop=0
 }
 function stock(){
@@ -479,7 +537,7 @@ function stock(){
  if(showingDeleted())return heading('الأصناف المحذوفة','استرجع الصنف لإتاحته من جديد بنفس الباركود والأسعار',btn('go','العودة للمخزون','boxes','btn ghost','stock'))+
   `<div class="card"><div class="pad tools">${finder()}</div><div id="results">${stockTable()}</div></div>`
  const deleted=!count&&canDeleteProduct()?btn('showDeleted','المحذوفات ('+m.archived.length+')','trash-2','btn ghost'):''
- return heading(count?'جرد المخزون':'المخزون والأصناف',count?'سجّل الكمية الفعلية لمطابقة رصيد كل صنف':m.products.length+' صنف في المتجر',deleted+(!count&&has('storeBook')?btn('supplyOpen','توريد للمحل','store','btn ghost'):'')+(count||!has('product')?'':btn('edit','إضافة صنف','plus','btn primary')))+
+ return heading(count?'جرد المخزون':'المخزون والأصناف',count?'سجّل الكمية الفعلية لمطابقة رصيد كل صنف':m.products.length+' صنف في المتجر',(!count?btn('shortages','مشتريات مقترحة ('+m.low.length+')','shopping-bag','btn ghost'):'')+deleted+(!count&&has('storeBook')?btn('supplyOpen','توريد للمحل','store','btn ghost'):'')+(count||!has('product')?'':btn('edit','إضافة صنف','plus','btn primary')))+
  (count?'':expiryAlert())+`<div class="card"><div class="pad tools">${finder()}<select id="filter">${options([['','كل الأصناف'],['low','مخزون منخفض']],filter)}</select></div><div id="results">${stockTable()}</div></div>`+
  (count?panel('آخر التسويات','',invoiceTable(m.journal.filter(r=>r.type==='count').slice(0,10))):'')
 }
@@ -560,7 +618,7 @@ function historyResults(person){
 }
 function historyPage(person){
  const supplier=person.kind==='supplier'
- const actions=btn('historyBack',nav[view][0],nav[view][1],'btn ghost')+btn('print','طباعة الكشف','printer','btn ghost')+
+ const actions=btn('historyBack',nav[view][0],nav[view][1],'btn ghost')+exportButtons()+btn('print','طباعة الكشف','printer','btn ghost')+
   (person.balance>0&&has(supplier?'settle':'collect')?btn('pay',supplier?'سداد للمورد':'سداد','banknote','btn primary',person.key):'')
  const sub=[printingReport?esc(m.shop.name):'',person.phone?'<bdi>'+esc(person.phone)+'</bdi>':''].filter(Boolean).join(' · ')
  return `<section class="customerHistory">${heading((supplier?'كشف حساب المورد · ':'كشف حساب · ')+esc(person.name),sub,actions)}
@@ -814,7 +872,7 @@ function basket(){
  const party=isSale()?'العميل':'المورد'
  const anonymous=tender()==='card'?(isSale()?'بدون حساب عميل':'بدون حساب مورد'):(isSale()?'عميل نقدي':'شراء نقدي')
  const choices=[['',onAccount()?'اختر '+party:anonymous],...m.parties.filter(p=>p.kind===kind()).map(p=>[p.key,p.name])]
- return `<div class="billHead"><h2>${icon('receipt-text',20)} ${isSale()?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${isSale()?priceTabs:''}<div class="billCommands">${btn('newInvoice','إنشاء فاتورة','plus','btn primary')}</div></div>
+ return `<div class="billHead"><h2>${icon('receipt-text',20)} ${isSale()?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${isSale()?priceTabs:''}<div class="billCommands">${items.length?'<small class="autoSaved">حفظ تلقائي</small>':''}${btn('newInvoice','إنشاء فاتورة','plus','btn primary')}</div></div>
  <div class="billParty"><select id="partySelect" aria-label="${party}" ${onAccount()?'required':''}>${options(choices,parties[view])}</select>
  ${has(isSale()?'customers':'suppliers')?ib('party','plus',isSale()?'إضافة عميل':'إضافة مورد'):''}${items.length?btn('hold','تعليق','clock','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
  <div class="entryRow"><div class="itemSearch">
@@ -1171,7 +1229,7 @@ function packDetails(d){
 function paymentFields(sum){
  if(tender()==='card')return isSale()?'<p class="notice">تأكّد من نجاح الدفع على ماكينة البطاقة قبل الحفظ. البرنامج يسجّل المبلغ فقط ولا يضيفه لدرج النقدية.</p>':'<p class="notice">تأكّد من دفع المبلغ للمورد بالبطاقة قبل الحفظ. يُسجّل خارج درج النقدية.</p>'
  if(tender()==='credit')return `<div class="notice creditPreview">آجل بالكامل على حساب ${isSale()?'العميل':'المورد'} <strong id="creditDue">${cash(sum)}</strong></div>`
- if(tender()==='partial')return field(isSale()?'المدفوع نقدًا الآن':'المدفوع للمورد نقدًا الآن','paid','','number',`min=".01" max="${(sum-1)/100}" step=".01" required autofocus`)+
+ if(tender()==='partial')return field(isSale()?'المدفوع نقدًا الآن':'المدفوع للمورد نقدًا الآن','paid',desks[view].active.partial?.party===parties[view]&&desks[view].active.partial.sum===sum?desks[view].active.partial.value:'','number',`min=".01" max="${(sum-1)/100}" step=".01" required autofocus`)+
   `<p class="hint">أدخل الجزء النقدي. يُسجّل الباقي آجلًا على حساب ${isSale()?'العميل':'المورد'}.</p>
    <div class="notice creditPreview" aria-live="polite">${isSale()?'المتبقي على العميل':'المتبقي للمورد'} من الفاتورة <strong id="creditDue">${cash(sum)}</strong></div>`
  return '<p>دفع نقدي بالكامل</p>'
@@ -1196,6 +1254,8 @@ function checkout(print=false){
  ${invoiceDiscount()?`<p>إجمالي الأصناف ${cash(total(cart()))} · ${discountTitle(desks[view].active.discountRate)} ${cash(invoiceDiscount())}</p>`:''}
  <div class="total">الإجمالي <b>${cash(n)}</b></div>
  ${paymentFields(n)}`,'invoice',print?'تأكيد وحفظ وطباعة':'تأكيد وحفظ')
+ const paid=modal.querySelector('[name=paid]')
+ if(paid?.value)previewCredit(paid)
  if(print)modal.querySelector('form').dataset.print='yes'
 }
 function invoiceQty(l){
@@ -1247,6 +1307,77 @@ function invoiceBody(r,title){
    </footer>
  </article>`
 }
+const exportButtons=(id='')=>btn('pdf','تحميل PDF','','btn ghost',id)+btn('whatsapp','واتساب','','btn whats',id)+btn('sharePdf','مشاركة PDF','','btn ghost',id)
+const dueText=n=>n<0?'مقدم '+money(-n):money(n)
+function statementDoc(p){
+ const {from,to}=historyView
+ if(from&&to&&from>to)throw Error('راجع فترة الكشف')
+ const {entries,netTotal,netCash,balance}=partyStatement(m.journal,p,from,to)
+ const supplier=p.kind==='supplier'
+ const rows=entries.map(({row:r,change,balance})=>{
+  const label=r.type==='payment'?'سداد':r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
+  const paid=Math.abs(r.cash+(r.card||0))
+  return [r.date+'\n'+time(r.time),label+'\n#'+short(r.id),money(r.sum),paid?money(paid)+'\n'+(r.type==='refund'?'رد ':'')+(r.card?'بطاقة':'نقدي'):'—',money(change),dueText(balance),r.operator||'—']
+ })
+ const period=[from&&'من '+from,to&&'حتى '+to].filter(Boolean).join(' ')||'كل التواريخ'
+ const sums=type=>entries.filter(e=>e.row.type===type).reduce((n,e)=>n+e.row.sum,0)
+ return {title:'كشف حساب '+(supplier?'المورد':'العميل')+' · '+p.name,phone:p.phone,
+  meta:[period,p.phone,entries.length+' حركة'].filter(Boolean).join('   ·   '),
+  headers:['التاريخ','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد','الموظف'],widths:[15,21,12,12,12,14,14],rows,
+  totals:[['إجمالي الفواتير',money(sums(supplier?'buy':'sale'))],['المرتجعات',money(sums('refund'))],['دفعات السداد',money(sums('payment'))],
+   [supplier?'صافي المشتريات':'صافي المبيعات',money(netTotal)],[supplier?'صافي المدفوعات':'صافي المقبوض',money(netCash)],
+   [supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',dueText(balance)]]}
+}
+function exportDoc(id){
+ if(locked())throw Error('سجّل الدخول أولًا')
+ if(!id&&historyParty())return statementDoc(historyParty())
+ if(id==='low'&&has('stock'))return shortageDoc()
+ const supply=has('storeBook')&&m.storeBook.find(r=>r.id===id&&r.items)
+ const r=supply||m.invoices.get(id)||m.journal.find(r=>r.id===id)
+ if(!supply&&(!mayRead(r)||!r.lines))throw Error('الفاتورة غير متاحة')
+ const p=m.people.get(r.party),refund=r.type==='refund'
+ const title=supply?'توريد للمحل'+(r.cancelled?' · ملغاة':''):refund?labelOf(r):r.type==='sale'?'فاتورة بيع':'فاتورة شراء'
+ const meta=[r.businessDay||r.date,time(r.time),p?.name,r.operator,supply?r.note:paymentLabel(r),refund?'أصل '+short(r.original):''].filter(Boolean).join(' · ')
+ const rows=(supply?r.items:r.lines).map(l=>[l.name,quantityText(l.packSize&&l.qty%1000?cartonText(l.qty):qty(l.qty),l.packSize?'كرتونة':l.unit),money(l.price),money(l.value??lineTotal(l.price,l.qty))])
+ const totals=supply?[[r.cancelled?'قيمة الفاتورة الملغاة':'إجمالي التوريد',money(r.cancelled?total(r.items):r.amount)]]:
+  [...(r.discount?[['قبل الخصم',money(r.sum+r.discount)],['الخصم',money(r.discount)]]:[]),[refund?'المردود':'المدفوع',money(r.paid)],[refund?'تسوية الدين':'المتبقي',money(r.sum-r.paid)],[refund?'إجمالي المرتجع':'إجمالي الفاتورة',money(r.sum)]]
+ return {title:title+' '+short(r.invoiceId||id),phone:p?.phone,meta,headers:['الصنف','الكمية','سعر الوحدة','الإجمالي'],widths:[40,20,20,20],rows,totals}
+}
+async function exportAction(a,id){
+ const doc={...exportDoc(id),shop:m.shop.name,logo:document.querySelector(".brand img.customLogo")}
+ if(a==='whatsapp'){
+  const phone=(doc.phone||'').replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^0-9]/g,'').replace(/^00/,'')
+  const number=/^01[0125]\d{8}$/.test(phone)?'2'+phone:/^[1-9]\d{7,14}$/.test(phone)?phone:''
+  const message=[doc.shop,doc.title,doc.meta,doc.headers.join(' | '),...doc.rows.map(r=>r.join(' | ').replaceAll('\n',' ')),...doc.totals.map(t=>t.join('   ')),...(id==='low'?[]:['المبالغ بالجنيه المصري'])].join('\n')
+  const url='https://wa.me/'+number+'?text='+encodeURIComponent(message)
+  if(url.length<=7000){window.open(url,'_blank','noopener,noreferrer');return}
+  toast('المستند طويل. شارك ملف PDF كاملًا من جهازك')
+  a='sharePdf'
+ }
+ const file=documentPdf(doc)
+ if(a==='sharePdf'&&navigator.share&&navigator.canShare?.({files:[file]})){
+  try{await navigator.share({files:[file],title:doc.title});return}
+  catch(err){if(err.name==='AbortError')return}
+ }
+ saveFile(file)
+ if(a==='sharePdf')toast('تم تنزيل الملف. أرفقه في واتساب من التنزيلات')
+}
+function shortages(){
+ return m.low.map(p=>{
+  const target=Math.max(1000,p.min*2)
+  return {p,n:Math.ceil((target-p.stock)/1000)*1000}
+ })
+}
+function shortageDoc(){
+ const rows=shortages().map(({p,n})=>[p.name,p.code||'—',quantityText(qty(p.stock),p.unit),quantityText(qty(p.min),p.unit),quantityText(qty(n),p.unit)])
+ return {title:'مشتريات مقترحة',meta:daysAgo(0),headers:['الصنف','الباركود','الرصيد','حد التنبيه','المطلوب'],widths:[29,20,16,16,19],rows,totals:[['عدد الأصناف',rows.length]]}
+}
+function showShortages(){
+ const doc=shortageDoc()
+ dialog(doc.title,`<div id="shortages"><p>عند وصول الرصيد لحد التنبيه أو أقل، نقترح شراء ما يرفع الرصيد لضعف الحد، وبحد أدنى وحدة واحدة عند النفاد. راجع الكميات قبل الطلب.</p>
+ ${table(doc.headers,doc.rows.map(row=>row.map(esc)))}
+ <div class="actions">${doc.rows.length?exportButtons('low'):''}${btn('close','إغلاق','','btn ghost')}</div></div>`)
+}
 async function printCurrent(){
  const logo=modal.open&&modal.querySelector('.receipt .customLogo')
  if(logo){
@@ -1262,7 +1393,7 @@ function receipt(id){
  const body=r.lines?invoiceBody(r,title):`<div class="receipt"><h2>${esc(m.shop.name)}</h2><p>${r.date} · ${time(r.time)} · ${personName(r)} · ${esc(r.operator)}</p>
  ${r.type==='waste'?`<p>${esc(r.kind)} · ${quantityLabel(r.qty,r.unit)} · ${esc(r.expiry||'بدون تاريخ')} · ${esc(r.reason)}</p>`:''}
   ${r.type==='count'?`<p>الرصيد السابق ${qty(r.before)} · الفعلي ${qty(r.after)}</p>`:`<div class="total">الإجمالي <b>${cash(r.sum)}</b></div>`}</div>`
- dialog(title,body+`<div class="actions">${mayReturn(r)&&canReturn(r)?btn('refund','إرجاع أصناف','rotate-ccw','btn ghost',r.id):''}${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
+ dialog(title,body+`<div class="actions docActions">${r.lines?exportButtons(id):''}${mayReturn(r)&&canReturn(r)?btn('refund','إرجاع أصناف','rotate-ccw','btn ghost',r.id):''}${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
  modal.scrollTop=0
 }
 // A dialog is in the browser's top layer. Print from normal document flow
@@ -1462,6 +1593,8 @@ function showError(e){
  }else toast(msg)
 }
 function mayAct(a,id){
+ if(['night','pdf','whatsapp','sharePdf'].includes(a))return true
+ if(a==='shortages')return has('stock')
  if(a==='supplyReceipt')return has('storeBook')
  if(['supplyEdit','supplyCancel','supplyAdd','supplyRemove'].includes(a))return ['stock','storeBook'].includes(view)&&has('stock')&&has('storeBook')
  if(['moveToStore','supplyOpen','startSupply'].includes(a))return view==='stock'&&has('stock')&&has('storeBook')
@@ -1559,6 +1692,14 @@ async function action(a,id){
  }
  case 'close':return modal.close()
  case 'appearance':return editAppearance(m.shop,modal,dialog,icon)
+ case 'pdf':case 'whatsapp':case 'sharePdf':return exportAction(a,id)
+ case 'shortages':if(has('stock'))showShortages();return
+ case 'night':{
+  const night=document.documentElement.toggleAttribute('data-night')
+  localStorage.setItem('baqala-night',night?'1':'0')
+  $('[data-a=night]').outerHTML=nightButton()
+  return
+ }
  case 'print':return printCurrent()
  case 'waste':return wasteForm(p)
  case 'expiry':return showExpiry(id)
@@ -1674,6 +1815,10 @@ document.addEventListener('input',e=>{
  if(e.target.closest('#cancelSupply'))return
  if(e.target.closest('#supplySheet'))return e.target.id==='supplyQuery'?supplySearch():supplyTotal()
  if(e.target.closest('[data-form=storeBook]'))return previewBook()
+ if(e.target.matches('#basket [data-qty],#basket [data-price]')){
+  try{cacheTyping(e.target)}catch(err){showError(err)}
+  return
+ }
  if(e.target.id==='saleDiscount'&&isPos()){
   const input=e.target
   const value=input.validity.badInput||input.validity.stepMismatch?-1:amount(input.value)
@@ -1682,7 +1827,11 @@ document.addEventListener('input',e=>{
   return
  }
  if(e.target.matches('[data-form=expense] [name=name]'))$('.reuseExpense')?.remove()
- if(e.target.name==='paid'&&$('#creditDue'))previewCredit(e.target)
+ if(e.target.name==='paid'&&$('#creditDue')&&isPos()){
+  previewCredit(e.target)
+  desks[view].active.partial={party:parties[view],sum:total(cart())-invoiceDiscount(),value:e.target.value}
+  try{saveDesk()}catch(err){showError(err)}
+ }
  if(e.target.closest('[data-form="purchaseChoice"]'))previewPurchase(e.target.form)
  if(e.target.closest('[data-form="product"]'))updatePackPreview()
  if(e.target.hasAttribute('data-index'))previewRefund()
@@ -1725,7 +1874,7 @@ document.addEventListener('change',async e=>{
    $('#saleDiscount').select()
   }
   if(el.id==='partySelect'){
-   parties[view]=el.value;saveDesk()
+   delete desks[view].active.partial;parties[view]=el.value;saveDesk()
    if(onAccount())$('#basket').innerHTML=basket()
   }
   if(el.id==='restore'&&admin()&&el.files[0]){
@@ -1935,6 +2084,7 @@ document.addEventListener('submit',async e=>{
     const data=transfer?(form.querySelector('#supplySheet')?supplyTotal():bookTransferData(d)):{name:d.kind==='shift'?d.name.trim():bookKinds[d.kind],amount:amount(d.amount)}
     if(!data)throw Error('راجع أصناف فاتورة التوريد')
     event=stamp('storeBook',{kind:d.kind,...data,businessDay:d.businessDay,note:d.note.trim(),...(d.rev?{rev:d.rev}:{})})
+    if(form.querySelector('#supplySheet')&&!d.rev)event.id=$('#supplySheet').dataset.draft
     break
    }
    case 'expense':event=stamp('expense',{name:d.name.trim(),amount:amount(d.amount)});break
@@ -1968,6 +2118,7 @@ document.addEventListener('submit',async e=>{
    }
   }
   await db.add(event,session)
+  if(type==='storeBook'&&event.items&&!event.rev&&form.querySelector('#supplySheet')?.lastRaw===localStorage.getItem(deskKey('supply')))localStorage.removeItem(deskKey('supply'))
   modal.close()
   if(type==='storeBook'){bookDay='';bookLimit=40}
   if(type==='party'&&isPos()){parties[view]=event.key;saveDesk()}
