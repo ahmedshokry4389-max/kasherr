@@ -49,7 +49,7 @@ try{
   ]
   for(const [i,[name,category,price,cost]] of goods.entries()){
    await db.add(stamp('product',{key:String(i),name,category,code:String(6200100+i),unit:'قطعة',
-    price:price*100,cost:cost*100,open:i===0?2000:110000,min:5000,...(i%2?{packSize:12,packCode:String(7300100+i)}:{})}))
+    price:price*100,cost:cost*100,open:i===0?2000:i===11?0:110000,min:5000,...(i%2?{packSize:12,packCode:String(7300100+i)}:{})}))
   }
   for(let i=0;i<10;i++){
    const time=new Date()
@@ -78,11 +78,23 @@ try{
   }
   for(const id of pages){
    await nav(id)
+   if(width===1366&&['sale','buy','stock','counts'].includes(id)){
+    const invoice=id==='sale'||id==='buy'
+    if(invoice)await page.click('#query')
+    const names=page.locator('#results .stockName')
+    assert.equal(await names.first().getAttribute('data-status'),'متوفر')
+    assert.equal(await names.last().getAttribute('data-status'),'نافد')
+    if(invoice){
+     assert.equal(await page.locator('#results .pick').last().isDisabled(),id==='sale')
+     await page.press('#query','Escape')
+    }
+   }
    if(id==='buy'&&width===1366){
     assert.equal(await page.isVisible('#results'),false)
     await page.click('#query')
-    await page.fill('#query','زيت')
+    await page.fill('#query','أرز')
     await capture('chooser')
+    await page.fill('#query','زيت')
     await page.click('.pick')
     await page.check('[name=purchaseUnit][value=carton]')
     await page.fill('[name=count]','3')
@@ -90,6 +102,12 @@ try{
     await page.fill('[data-price="0"]','900')
     await page.press('[data-price="0"]','Tab')
     assert.equal(await page.innerText('.line td b'),'2,700.00')
+    await page.click('#query')
+    await page.fill('#query','بسمتي')
+    await page.click('.pick')
+    await page.check('[name=purchaseUnit][value=single]')
+    await page.click('dialog form button.primary')
+    assert.equal(await page.locator('.itemName .out').count(),1)
    }
    if(id==='sale'&&width===1366){
     await page.click('#query')

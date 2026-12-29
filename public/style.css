@@ -1013,6 +1013,16 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .salePOS .billTable .line td:nth-last-child(2){color:var(--tone-ink);font-size:16px}
 .itemName{width:100%;justify-content:space-between;text-align:start;overflow-wrap:anywhere;color:var(--tone-ink);min-height:35px}
 .itemName strong{min-width:0}
+@media screen{
+ .stockName{font-style:normal;font-weight:750;color:#08734d;overflow-wrap:anywhere}
+ .stockName.out{color:#b32137}
+ .stockName::after{content:attr(data-status);display:inline-block;margin-inline-start:7px;border-radius:6px;padding:1px 6px;font:700 11px/1.65 Cairo,Arial,sans-serif;background:#def5ea}
+ .stockName.out::after{background:#ffe7ea}
+ .itemSearch .pick:disabled{opacity:1;background:var(--quiet);cursor:not-allowed}
+ .itemSearch .pick:disabled strong{color:var(--muted)}
+ .invoiceItems .stockName::after{display:block;width:fit-content;margin:3px 0 0}
+}
+@media print{.stockName{font-style:normal}}
 .itemName svg{flex:none}
 .itemSearch{position:relative}
 .itemSearch .finder{min-width:0;padding:0 8px;gap:5px;border-color:var(--primary)}
