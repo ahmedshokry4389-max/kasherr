@@ -1007,6 +1007,15 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .salePOS .billTable .stepper .ib{width:26px;flex:none}
 .itemName{width:100%;justify-content:space-between;text-align:start;overflow-wrap:anywhere;color:var(--tone-ink);min-height:35px}
 .itemName strong{min-width:0}
+.portions{display:flex;gap:3px;justify-content:center;margin-top:4px;direction:ltr}
+.portions button{flex:1;max-width:65px;min-height:29px;border-radius:5px;color:var(--tone-ink);background:var(--tone-soft);font:700 16px Arial,sans-serif;justify-content:center}
+.portions button:hover{background:var(--primary);color:white}
+.billTable .line input[type=text]{font-family:Arial,Cairo,sans-serif}
+.billTable input[aria-invalid=true]{border-color:#ba2336;background:#fff1f3}
+.salePOS .billTable .line td[data-label="الكمية"]:has(.portions){flex-direction:column}
+.billTable .portions{width:100%}
+@media(max-width:680px){.billTable .portions{gap:1px}.billTable .portions button{font-size:14px}}
+
 @media screen{
  .stockName{font-style:normal;font-weight:750;color:#08734d;overflow-wrap:anywhere}
  .stockName.out{color:#b32137}

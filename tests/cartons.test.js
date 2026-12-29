@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {cartonEntry} from '../public/model.js'
+import {cartonEntry,cartonQuantity,cartonText} from '../public/model.js'
 import {stamp,valid,project,stats,invoiceLine,unitPrice,stockQty,total,refundQuote,fitsStock} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'عصير',category:'مشروبات',code:'1',unit:'قطعة',open:27000,min:0,price:1000,cost:700,packSize:12,packCode:'2',packPrice:11000})
 const invoice=(type,lines)=>stamp(type,{lines,paid:total(lines),party:''})
@@ -104,10 +104,35 @@ test('buy cartons, keep exact carton cost, sell pieces and handle purchase retur
  const mixed=invoice('buy',[invoiceLine(product,true,false),{...invoiceLine(product,false,false,2000),price:840}])
  assert.equal(project([product,mixed]).products[0].cost,720)
 })
+test('carton portions use whole pieces, carton prices and exact reversals',()=>{
+ for(const text of ['½','1/2','١/٢','٠٫٥','0.5','٢/٤'])assert.equal(cartonQuantity(text),500)
+ for(const n of [250,500,750,1000,1250,1500,2750])assert.equal(cartonQuantity(cartonText(n)),n)
+ for(const text of ['0','1/3','-½','¼½','1/0','0.251','1e3'])assert.throws(()=>cartonQuantity(text))
+ const six={...product,packSize:6}
+ assert.ok(!valid(invoice('sale',[invoiceLine(six,true,true,250)])))
+ assert.ok(valid(invoice('sale',[invoiceLine(six,true,true,500)])))
+ assert.ok(!valid(invoice('buy',[invoiceLine(product,true,false,500)])))
+ const p={...product,packPrice:11001}
+ for(const n of [250,500,750,1500]){
+  const row=invoiceLine(p,true,true,n)
+  const sale=invoice('sale',[row])
+  assert.ok(valid(sale))
+  const sold=project([p,sale])
+  assert.equal(sold.products[0].stock,p.open-12*n)
+  assert.equal(sale.paid,Math.round(11001*n/1000))
+  const part=refund(sold,sale,[{index:0,before:0,qty:1000,pieces:true}])
+  const events=[p,sale,part]
+  const rest=refund(project(events),sale,[{index:0,before:1000,qty:12*n-1000,pieces:true}])
+  const final=project([...events,rest])
+  assert.equal(final.products[0].stock,p.open)
+  assert.equal(stats(final.journal).profit,0)
+  assert.equal(part.paid+rest.paid,sale.paid)
+ }
+})
 test('invalid packaging rejected and historical single-unit invoices still replay unchanged',()=>{
  assert.ok(!valid({...product,packSize:1.1}))
  assert.ok(!valid({...product,packCode:product.code}))
- assert.ok(!valid(invoice('sale',[invoiceLine(product,true,true,1500)])))
+ assert.ok(!valid(invoice('sale',[invoiceLine(product,true,true,1300)])))
  const old={...product,unit:'كرتونة',packSize:undefined,packCode:undefined,packPrice:undefined}
  const sale=invoice('sale',[invoiceLine(old,false,true)])
  assert.ok(valid(old)&&valid(sale))

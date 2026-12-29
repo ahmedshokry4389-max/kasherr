@@ -1,6 +1,6 @@
 import {sign,verifySignature,unlock} from './auth.js'
 import {fromEmployeeView} from './scope.js'
-import {valid,project,uid,appendEvent,day,validQty,cashTypes,refundQuote,fitsStock} from './model.js'
+import {valid,project,uid,appendEvent,day,validInvoiceQty,validQty,cashTypes,refundQuote,fitsStock} from './model.js'
 const database=await new Promise((resolve,reject)=>{
   const req=indexedDB.open('baqala-v1',1)
   req.onupgradeneeded=()=>req.result.createObjectStore('data')
@@ -152,7 +152,7 @@ export async function add(event,session){
         const p=m.goods.get(l.key)
         if(p?.archived)throw Error('الصنف «'+p.name+'» محذوف. احذفه من الفاتورة أو استرجعه من المخزون')
         if(!p||l.packSize&&l.packSize!==p.packSize||(l.baseUnit||l.unit)!==p.unit)throw Error('تغيّرت وحدة الصنف. احذف السطر وأضفه من جديد')
-        if(!validQty(l.unit,l.qty))throw Error('أدخل عددًا صحيحًا لهذه الوحدة')
+        if(!validInvoiceQty(l,event.type==='sale'))throw Error('أدخل عددًا صحيحًا لهذه الوحدة')
         if(event.type==='sale')l.priceRev??=p.id
       }
       if(event.type==='sale'&&!fitsStock(m.goods,event.lines))throw Error('الكمية المطلوبة أكبر من المخزون المتاح')

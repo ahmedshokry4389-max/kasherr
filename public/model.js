@@ -29,6 +29,22 @@ function validPayment(e){
 // A line snapshots its invoiced unit. Stock and returned quantities use the
 // base unit, so later edits to the product cannot change invoice history.
 export const stockQty=l=>l.qty*(l.packSize??1)
+// Parse at the input boundary. Cart quantities stay in thousandths.
+export function cartonQuantity(input){
+  const text=String(input).trim().replace(/[٠-٩]/g,c=>c.charCodeAt(0)-1632).replace(/[٫,]/g,'.').replace(/⁄/g,'/')
+  const mixed=text.match(/^(?:(\d+)\s*)?([¼½¾])$/)
+  const ratio=text.match(/^(?:(\d+)\s+)?([123])\s*\/\s*([24])$/)
+  let n
+  if(mixed)n=Number(mixed[1]||0)*1000+{'¼':250,'½':500,'¾':750}[mixed[2]]
+  else if(ratio&&+ratio[2]<+ratio[3])n=Number(ratio[1]||0)*1000+1000*ratio[2]/ratio[3]
+  else if(/^(?:\d+|\d*\.\d{1,3})$/.test(text))n=Number(text)*1000
+  if(!Number.isSafeInteger(n)||n<=0||n>1e11||n%250)throw Error('اكتب عدد كراتين أو كسر مثل ¼ أو ½ أو ¾')
+  return n
+}
+export function cartonText(n){
+  const fraction=['','¼','½','¾'][n%1000/250]
+  return fraction?(n>=1000?Math.floor(n/1000)+' ':'')+fraction:String(n/1000)
+}
 export const fractional=unit=>/^(كجم|كيلو( جرام|جرام)?|كغ|جرام|جم|غرام|لتر|مل|متر|سم|طن|kg|g|l|ml|m)$/i.test(unit.trim())
 export const validQty=(unit,n)=>n%1000===0||fractional(unit)
 export const validDate=v=>!v||typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v
@@ -86,11 +102,15 @@ function validPackaging(p){
     (p.packCode===undefined||typeof p.packCode==='string'&&p.packCode.length<=100&&(!p.packCode||p.packCode!==p.code))&&
     num(unitPrice(p,true,true))&&num(unitPrice(p,true,false))
 }
+export function validInvoiceQty(l,sale){
+  if(!l.packSize)return validQty(l.unit,l.qty)
+  return l.qty%1000===0||sale&&l.qty%250===0&&stockQty(l)%1000===0
+}
 function validLine(l){
   if(!l||!str(l.key)||!str(l.name)||!str(l.unit)||!num(l.qty)||!l.qty||!num(l.price)||!num(l.cost))return false
   if(l.wholesale!==undefined&&typeof l.wholesale!=='boolean'||!validDate(l.expiry)||l.priceRev!==undefined&&!str(l.priceRev))return false
   if(l.packSize===undefined)return true
-  return packSize(l.packSize)&&l.unit==='كرتونة'&&str(l.baseUnit)&&l.qty%1000===0&&num(stockQty(l))
+  return packSize(l.packSize)&&l.unit==='كرتونة'&&str(l.baseUnit)&&num(stockQty(l))
 }
 const array=a=>Array.isArray(a)&&a.length>0&&a.length<=500
 const encoded=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-zA-Z0-9+/]+=*$/.test(v)
@@ -126,7 +146,7 @@ export function valid(e){
       typeof e.code==='string'&&e.code.length<=100&&[e.price,e.cost,e.min,e.open].every(num)&&validPackaging(e)
     case 'party':return str(e.key)&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=100&&['customer','supplier'].includes(e.kind)
     case 'sale':case 'buy':
-      return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v!==2||validQty(l.unit,l.qty)))&&
+      return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v===2?validInvoiceQty(l,e.type==='sale'):!l.packSize||l.qty%1000===0))&&
         validPayment(e)
     case 'count':return str(e.key)&&Number.isSafeInteger(e.before)&&num(Math.abs(e.before))&&num(e.after)
     case 'payment':return str(e.party)&&num(e.amount)&&e.amount>0
