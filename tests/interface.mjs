@@ -168,7 +168,7 @@ try{
     const names=page.locator('#results .stockName')
     await checkStockText('#results .stockName')
     assert.equal(await names.first().getAttribute('data-status'),'متوفر')
-    assert.equal(await names.last().getAttribute('data-status'),'نافد')
+    assert.equal(await names.last().getAttribute('data-status'),'غير متوفر')
     if(invoice){
      assert.equal(await page.locator('#results .pick').last().isDisabled(),id==='sale')
      await page.press('#query','Escape')

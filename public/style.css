@@ -833,6 +833,7 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  .bookLog #bookDay{width:138px;padding-inline:5px}
  .bookLog .tools label{display:none}
  .bookLog .panelHead{gap:8px}
+ .bookLog [data-a=supplyReceipt]{white-space:normal;max-width:100%;text-align:start}
 }
 .balanceGrid{grid-template-columns:repeat(5,minmax(0,1fr));color:var(--muted)}
 .balanceGrid>div{display:grid;gap:5px;align-content:space-between}

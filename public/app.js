@@ -352,7 +352,7 @@ function stockActions(p){
 }
 function stockName(p,name=p?.name,current=false){
  if(!p||!Number.isFinite(p.stock))return esc(name)
- const status=p.archived?'محذوف':p.stock>0?'متوفر':'نافد'
+ const status=p.archived?'محذوف':p.stock>0?'متوفر':'غير متوفر'
  const label=(current?'حاليًا · ':'')+status
  return `<em class="stockName${status==='متوفر'?'':' out'}" data-status="${label}" title="${label}">${esc(name)}</em>`
 }
