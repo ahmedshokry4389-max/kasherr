@@ -628,7 +628,7 @@ let historyView=null,supplierFigures
 function peopleTable(searchOnly=false){
  const supplier=view==='suppliers'
  if(supplier&&!searchOnly)supplierFigures=supplierTotals(m.journal,m.people)
- const amounts=supplier?['صافي المشتريات','صافي المدفوعات','الباقي للمورد آخر المدة']:['الرصيد المستحق']
+ const amounts=supplier?['صافي المشتريات','صافي المدفوعات','الباقي للمورد']:['الرصيد المستحق']
  return table(['الاسم','الهاتف',...amounts,''],m.parties.filter(p=>p.kind===kind()&&found(p)).map(p=>{
   const figures=supplier&&supplierFigures.get(p.key)
   return [

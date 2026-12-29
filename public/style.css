@@ -219,7 +219,7 @@ select{cursor:pointer}
  .supplierList td:nth-child(3)::before,.supplierList td:nth-child(4)::before,.supplierList td:nth-child(5)::before{display:block;color:var(--muted);font-size:12px}
  .supplierList td:nth-child(3)::before{content:'صافي المشتريات'}
  .supplierList td:nth-child(4)::before{content:'صافي المدفوعات'}
- .supplierList td:nth-child(5)::before{content:'الباقي للمورد آخر المدة'}
+ .supplierList td:nth-child(5)::before{content:attr(data-col)}
  .supplierList td:nth-child(5),.supplierList td:last-child{grid-column:1/-1}
  .supplierList .tools{gap:16px;flex-wrap:wrap}
  .supplierList .ib{margin-inline-start:auto}

@@ -293,7 +293,7 @@ try{
  await nav('suppliers')
  const listAmounts=()=>page.locator('.supplierList td bdi').allTextContents()
  const supplierLabels=['صافي المشتريات','صافي المدفوعات','الباقي للمورد آخر المدة']
- assert.deepEqual((await page.locator('.supplierList th').allTextContents()).slice(2,5),supplierLabels)
+ assert.deepEqual((await page.locator('.supplierList th').allTextContents()).slice(2,5),['صافي المشتريات','صافي المدفوعات','الباقي للمورد'])
  assert.deepEqual(await listAmounts(),['100.00','40.00','60.00'])
  await page.fill('#query','النيل')
  await click('.supplierList td:last-child [data-a=statement]')
@@ -333,6 +333,7 @@ try{
  await page.setViewportSize({width:360,height:800})
  await page.waitForFunction(()=>document.querySelector('#side').getBoundingClientRect().left>=innerWidth)
  assert.ok(await page.evaluate(()=>document.querySelector('.supplierList .scroll').scrollWidth<=document.querySelector('.supplierList').clientWidth))
+ assert.equal(await page.locator('.supplierList td:nth-child(5)').first().evaluate(el=>getComputedStyle(el,'::before').content),'"الباقي للمورد"')
  await page.screenshot({path:join(output,'suppliers-mobile.png')})
  await button('statement')
  await click('.supplierBreakdown summary')
