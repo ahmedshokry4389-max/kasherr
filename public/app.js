@@ -561,7 +561,7 @@ function basketLine(l,i){
  const p=m.goods.get(l.key)
  if(!listed(p)){
   const message=esc(l.name)+' · صنف محذوف أو غير متاح '+ib('remove','trash-2','حذف',i)
-  return `<tr class="line danger"><td colspan="${isSale()?6:7}">${message}</td></tr>`
+  return `<tr class="line danger"><td colspan="6">${message}</td></tr>`
  }
  const pack=!!l.packSize
  const single=isSale()?unitName(p.unit):'قطعة'
@@ -574,11 +574,10 @@ function basketLine(l,i){
  return `<tr class="line"><td class="lineNo">${i+1}</td><td class="lineName"><button class="itemName" data-a="replace" data-id="${i}" title="تغيير الصنف"><strong>${stockName(p,l.name)}</strong>${icon('chevron-down',15)}</button>${equivalent?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}${isSale()?saleWarning(p,l):''}</td><td data-label="الوحدة">${selector}</td>
   <td data-label="الكمية"><div class="stepper">${ib('inc','plus','زيادة',i)}${quantityInput}${ib('dec','minus','تقليل',i)}</div>${split?portionButtons(l.packSize,i):''}</td>
   <td data-label="سعر الوحدة"><input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"></td>
-  ${isSale()?'':`<td data-label="الصلاحية"><input aria-label="انتهاء صلاحية ${esc(l.name)}" type="date" data-expiry="${i}" value="${esc(l.expiry)}"></td>`}
   <td class="lineRemove">${ib('remove','trash-2','حذف',i)}</td></tr>`
 }
-function saleWarning(p,l){
- const date=p.lots[0]?.expiry
+function saleWarning(p,l,checkout=false){
+ const date=checkout&&p.lots[0]?.expiry
  const old=l.priceRev&&p.id!==l.priceRev&&l.price!==unitPrice(p,!!l.packSize,true,l.wholesale)
  return (date&&date<=daysAgo(-30)?lotBadge(date):'')+(old?pill('السعر تغيّر · راجع قبل البيع','orange'):'')
 }
@@ -635,7 +634,7 @@ function basket(){
 <div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}
  <button class="link" data-a="cancelReplace" hidden>إلغاء التغيير</button></div></div>
  <div class="lines"><table class="billTable">
- <thead><tr><th scope="col">م</th><th scope="col">الصنف</th><th scope="col">الوحدة</th><th scope="col">الكمية</th><th scope="col">سعر الوحدة</th>${isSale()?'':'<th scope="col">الصلاحية</th>'}<th scope="col" aria-label="حذف"></th></tr></thead>
+ <thead><tr><th scope="col">م</th><th scope="col">الصنف</th><th scope="col">الوحدة</th><th scope="col">الكمية</th><th scope="col">سعر الوحدة</th><th scope="col" aria-label="حذف"></th></tr></thead>
  <tbody>${items.map(basketLine).join('')}</tbody></table></div>
  <div class="checkout"><div class="billSubtotal"><span>إجمالي الأصناف</span><strong id="itemsTotal">${cash(gross)}</strong>
  ${canDiscount()||discountInput()?`<label>خصم<select id="discountType" aria-label="نوع الخصم">${options([['amount','جنيه'],['percent','٪']],percentMode()?'percent':'amount')}</select>
@@ -1005,7 +1004,7 @@ function checkout(print=false){
  if(!admin()&&isSale()&&!ownShift())return openTill()
  if(currentShift()&&!ownShift())throw Error('أغلق وردية الموظف السابق من شاشة الورديات')
  dialog((isSale()?'تأكيد البيع · ':'تأكيد الشراء · ')+esc(tenders[tender()]),`<h3>${personName({party:parties[view],type:view,card:tender()==='card'})}</h3>
- ${isSale()?cart().map(l=>saleWarning(m.goods.get(l.key),l)?`<p>${esc(l.name)} · ${saleWarning(m.goods.get(l.key),l)}</p>`:'').join(''):''}
+ ${isSale()?cart().map(l=>saleWarning(m.goods.get(l.key),l,true)?`<p>${esc(l.name)} · ${saleWarning(m.goods.get(l.key),l,true)}</p>`:'').join(''):''}
   ${cart().some(l=>l.packSize)?table(['الصنف','الكمية','الإجمالي'],cart().map(l=>[esc(l.name),invoiceQty(l),cash(lineTotal(l.price,l.qty))])):''}
  ${invoiceDiscount()?`<p>إجمالي الأصناف ${cash(total(cart()))} · ${discountTitle(desks[view].active.discountRate)} ${cash(invoiceDiscount())}</p>`:''}
  <div class="total">الإجمالي <b>${cash(n)}</b></div>
@@ -1523,7 +1522,6 @@ document.addEventListener('change',async e=>{
    parties[view]=el.value;saveDesk()
    if(onAccount())$('#basket').innerHTML=basket()
   }
-  if(el.hasAttribute('data-expiry')){cart()[+el.dataset.expiry].expiry=el.value;saveDesk()}
   if(el.id==='restore'&&admin()&&el.files[0]){
    await db.restore(JSON.parse(await el.files[0].text()))
    render();toast('تمت استعادة البيانات')
