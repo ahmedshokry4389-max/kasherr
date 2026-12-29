@@ -214,6 +214,7 @@ try{
    }
    if(['sale','buy'].includes(id)){
     assert.equal(await page.locator('.billTable [data-label="الإجمالي"]').count(),0)
+    assert.equal(await page.locator('.billTable th:first-child').first().evaluate(el=>getComputedStyle(el).borderInlineEndWidth),'2px')
     assert.equal(await page.locator('.billTable .line').evaluateAll(rows=>rows.every((r,i)=>{
      const cells=[r.querySelector('.itemName'),r.querySelector('[data-qty]'),r.querySelector('[data-price]')]
      const rects=cells.map(n=>n.getBoundingClientRect())
@@ -310,7 +311,7 @@ try{
  await page.setViewportSize({width:1366,height:900})
  await nav('home');await capture('night-home')
  await page.evaluate(()=>{
-  window.open=url=>{window.sentUrl=url}
+  window.open=(...args)=>{window.sentUrl=args}
   Object.defineProperty(navigator,'canShare',{value:()=>!window.noFiles})
   Object.defineProperty(navigator,'share',{value:async data=>{
    const file=data.files[0]
@@ -327,10 +328,18 @@ try{
   assert.match(data.name,pattern)
   assert.equal(await page.evaluate(()=>window.sentUrl),undefined)
  }
+ const checkWhatsApp=async (selector,pattern)=>{
+  const download=page.waitForEvent('download',{timeout:8000})
+  await page.click(selector)
+  const file=await download
+  assert.match(file.suggestedFilename(),pattern)
+  assert.equal(readFileSync(await file.path()).subarray(0,5).toString(),'%PDF-')
+  assert.deepEqual(await page.evaluate(()=>{const args=window.sentUrl;delete window.sentUrl;return args}),['https://wa.me/?text=PDF','_blank','noopener,noreferrer'])
+  assert.ok(!await page.evaluate(()=>window.shared))
+ }
  await nav('customers')
  await page.locator('[data-a=statement]').first().click()
- await page.click('[data-a=whatsapp]')
- await checkShare(/كشف حساب العميل.*[.]pdf$/)
+ await checkWhatsApp('[data-a=whatsapp]',/كشف حساب العميل.*[.]pdf$/)
  await nav('suppliers')
  await page.locator('[data-a=statement]').first().click()
  await capture('night-history')
@@ -352,12 +361,11 @@ try{
   }
   await page.click('dialog [data-a=sharePdf]')
   await checkShare(/فاتورة شراء.*[.]pdf$/)
+  await checkWhatsApp('dialog [data-a=whatsapp]',/فاتورة شراء.*[.]pdf$/)
  }
- await page.click('dialog [data-a=whatsapp]')
- await checkShare(/فاتورة شراء.*[.]pdf$/)
  await page.evaluate(()=>{window.noFiles=true})
  const fallback=page.waitForEvent('download',{timeout:8000})
- await page.click('dialog [data-a=whatsapp]')
+ await page.click('dialog [data-a=sharePdf]')
  assert.match((await fallback).suggestedFilename(),/فاتورة شراء.*[.]pdf$/)
  await page.evaluate(()=>{window.noFiles=false})
  await capture('night-invoice')
@@ -367,8 +375,7 @@ try{
  await nav('home')
  await page.click('.dailyStrip [data-a=daily]')
  assert.match(await page.innerText('#dailyBody'),/صافي الربح/)
- await page.click('#dailyBody [data-a=whatsapp]')
- await checkShare(/التقرير اليومي.*[.]pdf$/)
+ await checkWhatsApp('#dailyBody [data-a=whatsapp]',/التقرير اليومي.*[.]pdf$/)
  await capture('manager-daily')
  await page.click('#dailyBody [data-a=close]')
  await nav('reports')

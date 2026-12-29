@@ -1439,18 +1439,22 @@ function exportDoc(id){
 async function exportAction(a,id){
  const doc={...exportDoc(id),shop:m.shop.name,logo:document.querySelector(".brand img.customLogo")}
  const file=documentPdf(doc)
- if(a==='whatsapp'||a==='sharePdf'){
+ if(a==='whatsapp'){
+  saveFile(file)
+  toast('اختر المحادثة في واتساب وأرفق ملف PDF من التنزيلات. لو واتساب ما فتحش، افتحه يدويًا')
+  window.open('https://wa.me/?text=PDF','_blank','noopener,noreferrer')
+  return
+ }
+ if(a==='sharePdf'){
   const data={files:[file]}
   try{
    if(navigator.share&&navigator.canShare?.(data)){
-    if(a==='whatsapp')toast('اختر واتساب ثم جهة الاتصال لمشاركة ملف PDF')
     await navigator.share(data)
     return
    }
   }catch(err){if(err.name==='AbortError')return}
  }
  saveFile(file)
- if(a==='whatsapp')toast('تم تنزيل ملف PDF. افتح واتساب واختر المحادثة ثم أرفقه من التنزيلات')
  if(a==='sharePdf')toast('تعذّرت المشاركة المباشرة. شارك ملف PDF من التنزيلات')
 }
 function shortages(){

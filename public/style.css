@@ -1072,6 +1072,7 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
   & td{border:0;padding:0;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:13px}
   & td:not([data-col=""])::before{content:attr(data-col);display:block;font-size:11.5px;color:var(--muted);font-weight:600;margin-bottom:3px}
   & td[data-col=""]{grid-column:1/-1}
+  & td:nth-child(odd):is(:last-child,:has(+ td[data-col=""]:last-child)):not(:has(+ td>.ib:only-child)){grid-column:1/-1}
   & td[data-col=""]:has(>.ib:only-child){grid-column:auto;align-self:end}
   & td[data-col=""]>.link,& td[data-col=""]>.ib{background:var(--tone-soft);color:var(--primary);border-radius:8px;min-height:34px;padding-inline:10px}
   & td[data-col=""]>.ib{width:auto}
@@ -1208,4 +1209,43 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 @media(max-width:420px){
  .salePOS .billTable .stepper .ib{display:none}
  .salePOS .checkout{padding:10px}
+}
+/* Shared rules for on-screen records. Keep printed receipts independent. */
+@media screen{
+ :root{--grid-rule:2px solid #889eb2}
+ [data-night]{--grid-rule:2px solid #728da7}
+ table{border:var(--grid-rule)}
+ table tr :is(th,td),table tr:last-child td,.invoice .invoiceItems :is(th,td),
+ .salePOS .billTable :is(th,td){border:var(--grid-rule)}
+ .supplyLine{border:var(--grid-rule)}
+ .refundLine,.savedDraft,.auditTrail article,.lowRow,.itemSearch .pick{border-bottom:var(--grid-rule)}
+}
+@media screen and (min-width:701px){
+ .supplyLine{gap:0;padding:0;grid-template-columns:1.6fr 1.2fr .8fr 1fr 1fr 42px}
+ .supplyLine>:not(.ib){padding:8px;align-self:stretch;align-content:center;border-inline-end:var(--grid-rule)}
+}
+@media screen and (max-width:760px){
+ /* Adjacent one-pixel edges form a single two-pixel divider in mobile grids. */
+ :is(main .scroll:not(.staffList .scroll),.customerList,.supplierList,.historyRows) table tbody tr{
+  gap:0;padding:0;align-items:stretch;border:0
+ }
+ :is(main .scroll:not(.staffList .scroll),.customerList,.supplierList,.historyRows) table tbody tr td{
+  padding:8px;align-content:center;border:var(--grid-rule);border-width:1px
+ }
+ .historyRows td:last-child:nth-child(odd){grid-column:1/-1}
+}
+@media screen and (max-width:650px){
+ .staffList table tbody tr{border:0;border-bottom:var(--grid-rule)}
+ .staffList table tbody tr:last-child{border:0}
+ .staffList table tbody tr td{border:0}
+}
+@media screen and (max-width:680px){
+ .salePOS .billTable tr{border:0}
+ .salePOS .billTable tbody tr{border-top:var(--grid-rule)}
+ .salePOS .billTable tr :is(th,td):nth-child(n){border:0;border-inline-end:var(--grid-rule)}
+ .salePOS .billTable tr :is(th,td):last-child{border:0}
+}
+@media screen and (max-width:345px){
+ .invoice .invoiceItems tbody tr:nth-child(n){border:0;padding:0}
+ .invoice .invoiceItems tbody tr td{border:var(--grid-rule);border-width:1px;padding:4px}
 }
