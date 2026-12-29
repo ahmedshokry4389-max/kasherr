@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {once} from 'node:events'
 import {makeServer} from '../server.js'
 import {employeeView,fromEmployeeView} from '../public/scope.js'
-import {stamp,valid,project,stats,partyStatement,supplierTotals,day,storeStatement,storeTransfer} from '../public/model.js'
+import {stamp,valid,project,stats,partyStatement,supplierTotals,day,storeStatement,storeTransfer,appendEvent} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'وزن',category:'خضار',code:'001',unit:'كجم',open:1000,min:500,cost:1500,price:2300})
 const customer=stamp('party',{key:'c',kind:'customer',name:'محمد',phone:''})
 const item={key:'p',name:'وزن',unit:'كجم',qty:500,cost:1500,price:2300}
@@ -32,6 +32,25 @@ test('shop transfers consume warehouse stock once and manual shifts stay outside
  const clerk={active:true,key:'employee',role:'employee',permissions:['storeBook','stock']}
  assert.equal(fromEmployeeView(employeeView(m,clerk,'till',2),[]).storeBook.length,3)
  assert.equal(employeeView(m,{...clerk,permissions:['stock']},'till',2).storeBook,undefined)
+})
+test('batch transfers validate every product before changing stock and preserve invoice prices',()=>{
+ const goods=['a','b'].map(key=>stamp('product',{...product,key,open:10000}))
+ const first=stamp('storeBook',{businessDay:'2026-12-20',kind:'opening',name:'بداية',note:'',amount:0})
+ const model=project([...goods,first])
+ const items=goods.map(p=>storeTransfer(model.goods.get(p.key),2000,false))
+ const invoice=stamp('storeBook',{kind:'supply',businessDay:first.businessDay,note:'',name:'توريد',items,amount:9200})
+ assert.ok(valid(invoice))
+ assert.equal(valid({...invoice,items:[items[0],items[0]]}),false)
+ assert.equal(valid({...invoice,amount:1}),false)
+ assert.throws(()=>appendEvent(model,{...invoice,items:[items[0],{...items[1],qty:11000,amount:25300}],amount:29900}),/المخزن/)
+ assert.equal(model.goods.get('a').stock,10000)
+ assert.equal(model.storeBook.length,1)
+ appendEvent(model,invoice)
+ assert.equal(model.goods.get('a').stock,8000)
+ assert.equal(model.goods.get('b').stock,8000)
+ assert.equal(model.storeBook[1].items[1].price,2300)
+ assert.equal(storeStatement(model.storeBook).balance,9200)
+ assert.equal(model.journal.length,0)
 })
 test('store appearance survives a rename, follows the staff view and excludes invalid logo sources',()=>{
  const appearance={primary:'#117755',sidebar:'#102d61',logo:'data:image/png;base64,iVBORw0KGgoAAA=='}

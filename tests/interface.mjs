@@ -78,6 +78,26 @@ try{
   }
   for(const id of pages){
    await nav(id)
+   if(id==='stock'&&width===360){
+    await page.click('[data-a=supplyOpen]')
+    await page.fill('#supplyQuery','7300101')
+    await page.press('#supplyQuery','Enter')
+    await page.fill('#supplyQuery','مياه معدنية')
+    await page.click('[data-a=supplyAdd][data-id="2"]')
+    await page.fill('.supplyLine[data-key="2"] input','3')
+    assert.match(await page.innerText('#supplySum'),/1,047.00/)
+    assert.ok(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await capture('supply-mobile')
+    await page.click('dialog form button.primary')
+    await page.waitForSelector('dialog .invoice',{timeout:5000})
+    assert.equal(await page.locator('.invoiceItems tbody tr').count(),2)
+    await page.click('dialog .actions [data-a=close]')
+    await nav('storeBook')
+    await page.click('[data-a=supplyReceipt]')
+    assert.match(await page.innerText('.invoiceTotal'),/1,047.00/)
+    await page.click('dialog .actions [data-a=close]')
+    await nav('stock')
+   }
    if(id==='storeBook'&&width===1366){
     const saveEntry=async(kind,value,name)=>{
      await page.click('[data-a=bookEntry][data-id='+kind+']')

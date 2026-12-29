@@ -136,13 +136,20 @@ export function storeTransfer(p,qty,carton){
  ensure(num(amount)&&amount>0,'راجع سعر البيع في المخزون')
  return {key:p.key,name:p.name,qty,carton,factor,unit:carton?'كرتونة':p.unit,price,amount}
 }
+function validSupplyLine(l){
+ return l&&str(l.name)&&str(l.key)&&num(l.qty)&&l.qty>0&&num(l.price)&&num(l.factor)&&str(l.unit)&&
+  typeof l.carton==='boolean'&&num(l.amount)&&l.amount>0&&lineTotal(l.price,l.qty)===l.amount
+}
+function validSupply(e){
+ if(e.items===undefined)return validSupplyLine(e)
+ return array(e.items)&&e.items.every(validSupplyLine)&&new Set(e.items.map(l=>l.key)).size===e.items.length&&total(e.items)===e.amount
+}
 function validStoreEntry(e){
  const date=e.businessDay
  return e.v===2&&typeof date==='string'&&date.length===10&&validDate(date)&&
   Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date&&
   ['opening','supply','shift'].includes(e.kind)&&num(e.amount)&&str(e.name)&&typeof e.note==='string'&&e.note.length<=150&&
-  (e.kind==='supply'?e.rev===undefined&&str(e.key)&&num(e.qty)&&e.qty>0&&num(e.price)&&num(e.factor)&&str(e.unit)&&
-    typeof e.carton==='boolean'&&e.amount>0&&lineTotal(e.price,e.qty)===e.amount:e.rev===undefined||str(e.rev))
+  (e.kind==='supply'?e.rev===undefined&&validSupply(e):e.rev===undefined||str(e.rev))
 }
 export function storeStatement(entries){
  const rows=[...entries].sort((a,b)=>a.businessDay.localeCompare(b.businessDay))
@@ -177,10 +184,15 @@ function recordStoreEntry(m,e,operator){
  ensure(Number.isSafeInteger(balance),'تجاوزت قيمة المحل الحد المسموح')
  if(e.kind==='supply'){
   ensure(!m.staff.size||can(m.staff.get(e.actor),'stock'),'تحتاج صلاحية المخزون للنقل إلى المحل')
-  const p=m.goods.get(e.key),transfer=storeTransfer(p,e.qty,e.carton)
-  ensure(Object.keys(transfer).every(k=>transfer[k]===e[k]),'بيانات الصنف أو سعر البيع اتغيّرت. راجع التوريد')
-  Object.assign(row,transfer)
-  take(p,e.qty*e.factor)
+  // Validate every unique item before consuming any lots.
+  const items=(e.items||[e]).map(l=>{
+   const transfer=storeTransfer(m.goods.get(l.key),l.qty,l.carton)
+   ensure(Object.keys(transfer).every(k=>transfer[k]===l[k]),'بيانات الصنف أو سعر البيع اتغيّرت. راجع التوريد')
+   return transfer
+  })
+  if(e.items)row.items=items
+  else Object.assign(row,items[0])
+  for(const l of items)take(m.goods.get(l.key),l.qty*l.factor)
  }
  if(append)rows.push(row)
  m.bookBalance=balance
