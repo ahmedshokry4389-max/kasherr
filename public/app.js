@@ -1399,7 +1399,7 @@ function invoiceBody(r,title){
    </footer>
  </article>`
 }
-const exportButtons=(id='')=>btn('pdf','تحميل PDF','','btn ghost',id)+btn('whatsapp','واتساب','','btn whats',id)+btn('sharePdf','مشاركة PDF','','btn ghost',id)
+const exportButtons=(id='')=>btn('pdf','تحميل PDF','','btn ghost',id)+btn('whatsapp','واتساب PDF','','btn whats',id)
 const dueText=n=>n<0?'مقدم '+money(-n):money(n)
 function statementDoc(p){
  const {from,to}=historyView
@@ -1413,7 +1413,7 @@ function statementDoc(p){
  })
  const period=[from&&'من '+from,to&&'حتى '+to].filter(Boolean).join(' ')||'كل التواريخ'
  const sums=type=>entries.filter(e=>e.row.type===type).reduce((n,e)=>n+e.row.sum,0)
- return {title:'كشف حساب '+(supplier?'المورد':'العميل')+' · '+p.name,phone:p.phone,
+ return {title:'كشف حساب '+(supplier?'المورد':'العميل')+' · '+p.name,
   meta:[period,p.phone,entries.length+' حركة'].filter(Boolean).join('   ·   '),
   headers:['التاريخ','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد','الموظف'],widths:[15,21,12,12,12,14,14],rows,
   totals:[['إجمالي الفواتير',money(sums(supplier?'buy':'sale'))],['المرتجعات',money(sums('refund'))],['دفعات السداد',money(sums('payment'))],
@@ -1434,26 +1434,22 @@ function exportDoc(id){
  const rows=(supply?r.items:r.lines).map(l=>[l.name,quantityText(l.packSize&&l.qty%1000?cartonText(l.qty):qty(l.qty),l.packSize?'كرتونة':l.unit),money(l.price),money(l.value??lineTotal(l.price,l.qty))])
  const totals=supply?[[r.cancelled?'قيمة الفاتورة الملغاة':'إجمالي التوريد',money(r.cancelled?total(r.items):r.amount)]]:
   [...(r.discount?[['قبل الخصم',money(r.sum+r.discount)],['الخصم',money(r.discount)]]:[]),[refund?'المردود':'المدفوع',money(r.paid)],[refund?'تسوية الدين':'المتبقي',money(r.sum-r.paid)],[r.correction==='cancel'?'قيمة الإلغاء':refund?'إجمالي المرتجع':'إجمالي الفاتورة',money(r.sum)]]
- return {title:title+' '+short(r.invoiceId||id),phone:p?.phone,meta,headers:['الصنف','الكمية','سعر الوحدة','الإجمالي'],widths:[40,20,20,20],rows,totals}
+ return {title:title+' '+short(r.invoiceId||id),meta,headers:['الصنف','الكمية','سعر الوحدة','الإجمالي'],widths:[40,20,20,20],rows,totals}
 }
 async function exportAction(a,id){
  const doc={...exportDoc(id),shop:m.shop.name,logo:document.querySelector(".brand img.customLogo")}
- if(a==='whatsapp'){
-  const phone=(doc.phone||'').replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^0-9]/g,'').replace(/^00/,'')
-  const number=/^01[0125]\d{8}$/.test(phone)?'2'+phone:/^[1-9]\d{7,14}$/.test(phone)?phone:''
-  const message=[doc.shop,doc.title,doc.meta,doc.headers.join(' | '),...doc.rows.map(r=>r.join(' | ').replaceAll('\n',' ')),...doc.totals.map(t=>t.join('   ')),...(id==='low'?[]:['المبالغ بالجنيه المصري'])].join('\n')
-  const url='https://wa.me/'+number+'?text='+encodeURIComponent(message)
-  if(url.length<=7000){window.open(url,'_blank','noopener,noreferrer');return}
-  toast('المستند طويل. شارك ملف PDF كاملًا من جهازك')
-  a='sharePdf'
- }
  const file=documentPdf(doc)
- if(a==='sharePdf'&&navigator.share&&navigator.canShare?.({files:[file]})){
-  try{await navigator.share({files:[file],title:doc.title});return}
-  catch(err){if(err.name==='AbortError')return}
+ if(a==='whatsapp'){
+  const data={files:[file]}
+  try{
+   if(navigator.share&&navigator.canShare?.(data)){
+    await navigator.share(data)
+    return
+   }
+  }catch(err){if(err.name==='AbortError')return}
  }
  saveFile(file)
- if(a==='sharePdf')toast('تم تنزيل الملف. أرفقه في واتساب من التنزيلات')
+ if(a==='whatsapp')toast('تم تنزيل ملف PDF. افتح واتساب واختر المحادثة ثم أرفقه من التنزيلات')
 }
 function shortages(){
  return m.low.map(p=>{
@@ -1689,7 +1685,7 @@ function showError(e){
 }
 function mayAct(a,id){
  if(['daily','trash','trashChange'].includes(a))return admin()
- if(['night','pdf','whatsapp','sharePdf'].includes(a))return true
+ if(['night','pdf','whatsapp'].includes(a))return true
  if(a==='shortages')return has('stock')
  if(a==='supplyReceipt')return has('storeBook')
  if(['supplyEdit','supplyCancel','supplyAdd','supplyRemove'].includes(a))return ['stock','storeBook'].includes(view)&&has('stock')&&has('storeBook')
@@ -1788,7 +1784,7 @@ async function action(a,id){
  }
  case 'close':return modal.close()
  case 'appearance':return editAppearance(m.shop,modal,dialog,icon)
- case 'pdf':case 'whatsapp':case 'sharePdf':return exportAction(a,id)
+ case 'pdf':case 'whatsapp':return exportAction(a,id)
  case 'shortages':if(has('stock'))showShortages();return
  case 'night':{
   const night=document.documentElement.toggleAttribute('data-night')
