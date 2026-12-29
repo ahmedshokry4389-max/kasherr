@@ -738,6 +738,9 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .bookLog #bookDay{width:158px;height:36px}
 .bookSummary{display:flex;gap:14px 30px;flex-wrap:wrap;background:var(--tone-soft);padding:14px 20px}
 .bookSummary>span{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.supplyActions{flex-wrap:wrap;gap:8px}
+.supplyActions [data-a=supplyCancel]{color:#b42342}
+#cancelSupply p{line-height:2}
 #modal:has(#supplySheet){width:min(890px,96vw)}
 #supplyMatches{display:flex;flex-wrap:wrap;gap:6px;max-height:112px;overflow:auto}
 #supplyMatches button{font-size:13px;min-height:36px;height:auto;white-space:normal;overflow-wrap:anywhere;padding:5px 10px}

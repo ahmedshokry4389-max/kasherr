@@ -141,6 +141,8 @@ function validSupplyLine(l){
   typeof l.carton==='boolean'&&num(l.amount)&&l.amount>0&&lineTotal(l.price,l.qty)===l.amount
 }
 function validSupply(e){
+ if(e.cancelled!==undefined)return e.cancelled===true&&str(e.rev)&&e.amount===0&&e.items===undefined
+ if(e.rev!==undefined&&(!str(e.rev)||!e.items))return false
  if(e.items===undefined)return validSupplyLine(e)
  return array(e.items)&&e.items.every(validSupplyLine)&&new Set(e.items.map(l=>l.key)).size===e.items.length&&total(e.items)===e.amount
 }
@@ -149,7 +151,7 @@ function validStoreEntry(e){
  return e.v===2&&typeof date==='string'&&date.length===10&&validDate(date)&&
   Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date&&
   ['opening','supply','shift'].includes(e.kind)&&num(e.amount)&&str(e.name)&&typeof e.note==='string'&&e.note.length<=150&&
-  (e.kind==='supply'?e.rev===undefined&&validSupply(e):e.rev===undefined||str(e.rev))
+  (e.kind==='supply'?validSupply(e):e.rev===undefined||str(e.rev))
 }
 export function storeStatement(entries){
  const rows=[...entries].sort((a,b)=>a.businessDay.localeCompare(b.businessDay))
@@ -162,12 +164,60 @@ export function storeStatement(entries){
  })
  return {opening,supply,sold,balance:opening+supply-sold,history}
 }
+// Reuse the original quote for quantity corrections on the same unit.
+export function supplyProduct(p,old){
+ if(!old||!p)return p
+ const available={...p,stock:p.stock+old.qty*old.factor}
+ if(old.carton){
+  if(old.factor===p.packSize)available.packPrice=old.price
+ }else if(old.unit===p.unit){
+  if(p.packSize)available.packPrice=unitPrice(p,true,true)
+  available.price=old.price
+ }
+ return available
+}
+function applySupply(m,e,row,prev){
+ ensure(!m.staff.size||can(m.staff.get(e.actor),'stock'),'تحتاج صلاحية المخزون للنقل إلى المحل')
+ ensure(!prev?.cancelled,'تم إلغاء الفاتورة بالفعل')
+ if(prev)ensure(prev.items&&prev.allocations,'حدّث بيانات الجهاز قبل تعديل التوريد')
+ const prior=new Map(prev?.items.map((l,i)=>[l.key,{line:l,lots:prev.allocations[i]}]))
+ const items=e.cancelled?[]:(e.items||[e]).map(l=>{
+  const transfer=storeTransfer(supplyProduct(m.goods.get(l.key),prior.get(l.key)?.line),l.qty,l.carton)
+  ensure(Object.keys(transfer).every(k=>transfer[k]===l[k]),'بيانات الصنف أو سعر البيع اتغيّرت. راجع التوريد')
+  return transfer
+ })
+ const updated=new Map(items.map(l=>[l.key,l]))
+ // Validate the whole revision before changing any quantity.
+ for(const [key,{line,lots}] of prior){
+  const p=m.goods.get(key)
+  ensure(p&&!p.archived,'استرجع الصنف المحذوف من المخزون أولًا')
+  ensure(lots&&lots.reduce((n,l)=>n+l.qty,0)===line.qty*line.factor,'حدّث بيانات الجهاز قبل تعديل التوريد')
+ }
+ for(const [key,{line,lots}] of prior){
+  const next=updated.get(key),keep=next?next.qty*next.factor:0
+  const excess=line.qty*line.factor-keep
+  if(excess>0)for(const lot of sliceLots(lots,keep,excess))receive(m.goods.get(key),lot)
+ }
+ row.allocations=items.map(l=>{
+  const old=prior.get(l.key),before=old?old.line.qty*old.line.factor:0,after=l.qty*l.factor
+  const retained=old?sliceLots(old.lots,0,Math.min(before,after)):[]
+  return after>before?retained.concat(take(m.goods.get(l.key),after-before)):retained
+ })
+ row.invoiceId=prev?.invoiceId||prev?.id||e.id
+ row.items=items
+ if(!e.items&&!e.cancelled)Object.assign(row,items[0])
+ if(e.cancelled)Object.assign(row,{cancelled:true,items:prev.items,businessDay:prev.businessDay})
+ if(prev){
+  const describe=r=>r.cancelled?'ملغاة':r.items.map(l=>l.name+' × '+l.qty/1000+' '+l.unit).join('، ')
+  audit(m,e,(e.cancelled?'إلغاء':'تعديل')+' توريد '+row.invoiceId.slice(0,8),[['name',describe(prev),describe(row)]])
+ }
+}
 function recordStoreEntry(m,e,operator){
  ensure(validStoreEntry(e),'راجع التاريخ وقيم حركة المحل')
  const rows=m.storeBook,prev=e.rev&&rows.find(r=>r.id===e.rev)
  if(e.rev){
   ensure(prev&&prev.kind===e.kind,'تم تعديل الحركة من جهاز آخر. راجع سجل المحل')
-  ensure(!m.staff.size||isAdmin(m.staff.get(e.actor)),'التعديل للأدمن فقط')
+  ensure(e.kind==='supply'||!m.staff.size||isAdmin(m.staff.get(e.actor)),'التعديل للأدمن فقط')
  }
  if(e.kind==='opening'){
   ensure(prev||!rows.length,'تم تسجيل قيمة البضاعة الافتتاحية بالفعل')
@@ -177,23 +227,13 @@ function recordStoreEntry(m,e,operator){
  }
  if(e.kind==='shift')ensure(!rows.some(r=>r!==prev&&r.kind==='shift'&&r.businessDay===e.businessDay&&r.name.trim()===e.name.trim()),'الوردية مسجلة بالفعل في هذا اليوم. اختر اسمًا مختلفًا أو راجع الحركة')
  const row={id:e.id,kind:e.kind,businessDay:e.businessDay,name:e.name.trim(),amount:e.amount,note:e.note,operator,time:e.time}
+ if(e.cancelled===true)ensure(e.kind==='supply'&&prev&&e.businessDay===prev.businessDay,'راجع الفاتورة الأصلية')
  const append=!prev&&m.bookLastDay!==undefined&&e.businessDay>=m.bookLastDay
  const next=append?rows:prev?rows.map(r=>r===prev?row:r):rows.concat(row)
  const {history,balance}=append?{history:[],balance:m.bookBalance+(e.kind==='shift'?-e.amount:e.amount)}:storeStatement(next)
  ensure(balance>=0&&history.every(r=>r.balance>=0),'مبيعات الوردية أكبر من قيمة البضاعة المتاحة. راجع التوريدات والتاريخ')
  ensure(Number.isSafeInteger(balance),'تجاوزت قيمة المحل الحد المسموح')
- if(e.kind==='supply'){
-  ensure(!m.staff.size||can(m.staff.get(e.actor),'stock'),'تحتاج صلاحية المخزون للنقل إلى المحل')
-  // Validate every unique item before consuming any lots.
-  const items=(e.items||[e]).map(l=>{
-   const transfer=storeTransfer(m.goods.get(l.key),l.qty,l.carton)
-   ensure(Object.keys(transfer).every(k=>transfer[k]===l[k]),'بيانات الصنف أو سعر البيع اتغيّرت. راجع التوريد')
-   return transfer
-  })
-  if(e.items)row.items=items
-  else Object.assign(row,items[0])
-  for(const l of items)take(m.goods.get(l.key),l.qty*l.factor)
- }
+ if(e.kind==='supply')applySupply(m,e,row,prev)
  if(append)rows.push(row)
  m.bookBalance=balance
  m.bookLastDay=append?row.businessDay:history.at(-1).businessDay

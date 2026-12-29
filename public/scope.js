@@ -62,7 +62,8 @@ export function employeeView(m,user,device,seq){
     if(has('allShifts')||has('shifts')&&s.actor===user.key)shifts.push({...s,rows:s.rows.map(r=>r.id)})
     else if(s.device===device&&!s.close)shifts.push({id:s.id,device,actor:s.actor,operator:s.operator,rows:[]})
   }
-  return {seq,user,products,archived,parties,shifts,journal,...(has('storeBook')?{storeBook:m.storeBook}:{}),shop:{name:m.shop.name,owner:m.shop.owner,appearance:m.shop.appearance}}
+  return {seq,user,products,archived,parties,shifts,journal,...(has('storeBook')?{storeBook:m.storeBook.map(({allocations,...row})=>has('stock')&&allocations?
+    {...row,allocations:cost?allocations:allocations.map(withoutCost)}:row)}:{}),shop:{name:m.shop.name,owner:m.shop.owner,appearance:m.shop.appearance}}
 }
 
 // Reconstruct shared references (invoice/shift rows and live balances) so that

@@ -1,7 +1,7 @@
 import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
 import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
-import {stamp,uid,day,refundQuote,percentageDiscount,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validInvoiceQty,cartonText,cartonQuantity,fractional,cartonEntry,partyStatement,supplierTotals,storeStatement,storeTransfer} from './model.js'
+import {stamp,uid,day,refundQuote,percentageDiscount,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validInvoiceQty,cartonText,cartonQuantity,fractional,cartonEntry,partyStatement,supplierTotals,storeStatement,supplyProduct,storeTransfer} from './model.js'
 import * as db from './storage.js'
 import {art} from './art.js'
 import {icons} from './icons.js'
@@ -359,33 +359,63 @@ function stockTable(){
   ...(count?[qty(p.min),btn('count','تسوية','clipboard-check','link',p.key)]:[...(cost?[cash(p.cost)]:[]),cash(p.price)+(p.wholesale!=null?`<small class="stockPack">جملة ${cash(p.wholesale)}</small>`:''),p.lots.length?btn('expiry',lotBadge(p.lots[0].expiry)||'عرض الدفعات','','link',p.key):'—',stockActions(p)])
  ]))
 }
-function supplyForm(){
+function currentSupply(id){
+ const r=m.storeBook.find(row=>row.id===id)
+ if(!has('stock')||!has('storeBook'))throw Error('تحتاج صلاحيتي المخزون وحساب المحل')
+ if(!r?.items||r.cancelled)throw Error('تغيّرت الفاتورة أو أُلغيت. افتحها من سجل المحل')
+ return r
+}
+function supplyCancel(id){
+ const r=currentSupply(id)
+ dialog('إلغاء فاتورة التوريد',`<div class="stack" id="cancelSupply">
+  <input type="hidden" name="kind" value="supply">
+  <input type="hidden" name="rev" value="${esc(id)}">
+  <input type="hidden" name="businessDay" value="${esc(r.businessDay)}">
+  <p>هترجع كل كميات الفاتورة <bdi>${esc(short(r.invoiceId||id))}</bdi> للمخزن، وهيتخصم ${cash(r.amount)} من حساب المحل. الإلغاء نهائي.</p>
+  <strong>البضاعة بعد الإلغاء ${cash(storeStatement(m.storeBook).balance-r.amount)}</strong>
+  ${field('سبب الإلغاء','note','','text','required')}
+ </div>`,'storeBook','تأكيد إلغاء التوريد')
+ modal.querySelector('.actions [data-a=close]').textContent='رجوع'
+}
+function supplyRevision(){
+ const id=$('#supplySheet')?.dataset.rev
+ return id?currentSupply(id):null
+}
+function supplyForm(previous=null){
+ if(previous)for(const l of previous.items){
+  const p=m.goods.get(l.key)
+  if(!p||p.archived)throw Error('استرجع الصنف المحذوف من المخزون أولًا')
+  if(l.carton&&l.factor!==p.packSize||!l.carton&&l.unit!==p.unit)throw Error('تغيّرت تعبئة الصنف. ألغِ التوريد وسجّله بالوحدة الجديدة')
+ }
  if(!m.storeBook.length){
   dialog('توريد للمحل','<p>سجّل قيمة بضاعة البداية في المحل أولًا، حتى لو كانت صفرًا.</p>'+btn('startSupply','فتح المحل','store','btn primary'))
   return
  }
- dialog('فاتورة توريد للمحل',`<div class="stack" id="supplySheet">
-  <input type="hidden" name="kind" value="supply">
-  <div class="fields">${field('التاريخ','businessDay',daysAgo(0),'date',`required min="${m.storeBook[0].businessDay}" max="${daysAgo(0)}"`)}${field('ملاحظات','note')}</div>
+ dialog(previous?'تعديل فاتورة التوريد':'فاتورة توريد للمحل',`<div class="stack" id="supplySheet" data-rev="${esc(previous?.id)}">
+  <input type="hidden" name="kind" value="supply"><input type="hidden" name="rev" value="${esc(previous?.id)}">
+  <div class="fields">${field('التاريخ','businessDay',previous?.businessDay||daysAgo(0),'date',`required min="${m.storeBook[0].businessDay}" max="${daysAgo(0)}"`)}${field('ملاحظات','note',previous?.note)}</div>
   <label>إضافة صنف<input id="supplyQuery" type="search" autocomplete="off" placeholder="ابحث بالاسم أو أدخل الباركود"></label>
   <div id="supplyMatches"></div>
   <div id="supplyRows"></div>
   <div id="supplySum" class="notice" role="status"></div>
- </div>`,'storeBook','تأكيد التوريد')
+ </div>`,'storeBook',previous?'حفظ التعديل':'تأكيد التوريد')
+ if(previous)for(const l of [...previous.items].reverse())supplyAdd(m.goods.get(l.key),l)
  supplySearch()
  supplyTotal()
  $('#supplyQuery').focus()
 }
 function supplySearch(){
  const q=$('#supplyQuery').value.trim().toLowerCase()
- const matches=m.products.filter(p=>p.stock>0&&(!q||[p.name,p.code,p.packCode].some(v=>v?.toLowerCase().includes(q))))
+ const prior=new Map(supplyRevision()?.items.map(l=>[l.key,l]))
+ const matches=m.products.map(p=>supplyProduct(p,prior.get(p.key))).filter(p=>p.stock>0&&(!q||[p.name,p.code,p.packCode].some(v=>v?.toLowerCase().includes(q))))
  const exact=q?byBarcode($('#supplyQuery').value.trim(),matches):[]
  $('#supplyMatches').innerHTML=(exact.length?exact:matches).slice(0,30).map(p=>
   btn('supplyAdd',esc(p.name)+' <small>'+quantityLabel(p.stock,p.unit)+'</small>','plus','btn ghost',p.key)
  ).join('')||'لا يوجد صنف متاح بهذا الاسم أو الباركود'
 }
-function supplyAdd(p){
- const carton=p.packSize&&p.packCode&&p.packCode===$('#supplyQuery').value.trim()
+function supplyAdd(p,initial){
+ p=supplyProduct(p,initial||supplyRevision()?.items.find(l=>l.key===p.key))
+ const carton=initial?initial.carton:p.packSize&&p.packCode&&p.packCode===$('#supplyQuery').value.trim()
  let row=Array.from($('#supplyRows').children).find(el=>el.dataset.key===p.key)
  if(row){
   if(carton&&row.querySelector('select').value!=='carton')throw Error('الصنف موجود بالقطعة. راجع الوحدة والكمية في الصف الحالي')
@@ -401,6 +431,7 @@ function supplyAdd(p){
    <label>الكمية<input type="number" value="1" required></label>
    <div>سعر البيع<small></small></div><div>القيمة<strong></strong></div>${ib('supplyRemove','trash-2','حذف الصنف',p.key)}`
   $('#supplyRows').prepend(row)
+  if(initial){row.querySelector('input').value=qty(initial.qty);return}
  }
  $('#supplyQuery').value=''
  supplySearch()
@@ -408,10 +439,11 @@ function supplyAdd(p){
  $('#supplyQuery').focus()
 }
 function supplyTotal(){
+ const previous=supplyRevision(),prior=new Map(previous?.items.map(l=>[l.key,l]))
  const items=[]
  let error=''
  for(const row of $('#supplyRows').children){
-  const p=m.goods.get(row.dataset.key),carton=row.querySelector('select').value==='carton',input=row.querySelector('input')
+  const p=supplyProduct(m.goods.get(row.dataset.key),prior.get(row.dataset.key)),carton=row.querySelector('select').value==='carton',input=row.querySelector('input')
   const output=row.children[4].firstElementChild
   try{
    if(!p||p.id!==row.dataset.version)throw Error('بيانات الصنف اتغيرت، احذفه وأضفه مرة أخرى')
@@ -426,19 +458,20 @@ function supplyTotal(){
  if(!error&&!items.length)error='اختر الأصناف المراد توريدها من المخزن'
  if(items.length>500)error='الحد الأقصى 500 صنف للفاتورة'
  const amount=total(items)
- $('#supplySum').innerHTML=error?esc(error):`<b>${items.length} صنف · إجمالي التوريد ${cash(amount)}</b>البضاعة بعد التوريد ${cash(storeStatement(m.storeBook).balance+amount)}`
+ $('#supplySum').innerHTML=error?esc(error):`${previous?'السابق '+cash(previous.amount):''}<b>${items.length} صنف · إجمالي التوريد ${cash(amount)}</b>البضاعة بعد التوريد ${cash(storeStatement(m.storeBook).balance+amount-(previous?.amount||0))}`
  modal.querySelector('button.primary').disabled=!!error
  return error?null:{items,amount,name:'فاتورة توريد · '+items.length+' صنف'}
 }
 function supplyReceipt(id){
  const r=m.storeBook.find(row=>row.id===id)
  if(!r?.items||!has('storeBook'))throw Error('الفاتورة غير متاحة')
+ const controls=!r.cancelled&&has('stock')?btn('supplyEdit','تعديل','pencil','btn ghost',id)+btn('supplyCancel','إلغاء التوريد','trash-2','btn ghost',id):''
  dialog('فاتورة توريد',`<article class="receipt invoice">
-  <header class="invoiceHead"><strong>${m.shop.appearance?.logo?shopMark(m.shop):icon('store',26)} ${esc(m.shop.name)}</strong><h2>فاتورة توريد للمحل</h2></header>
-  <div class="invoiceMeta"><div>رقم الفاتورة <bdi>${esc(short(id))}</bdi></div><div>التاريخ <bdi>${esc(r.businessDay)}</bdi> ${time(r.time)}</div><div>الموظف ${esc(r.operator)}</div><div>${esc(r.note)}</div></div>
+  <header class="invoiceHead"><strong>${m.shop.appearance?.logo?shopMark(m.shop):icon('store',26)} ${esc(m.shop.name)}</strong><h2>فاتورة توريد للمحل${r.cancelled?' · ملغاة':''}</h2></header>
+  <div class="invoiceMeta"><div>رقم الفاتورة <bdi>${esc(short(r.invoiceId||id))}</bdi></div><div>التاريخ <bdi>${esc(r.businessDay)}</bdi> ${time(r.time)}</div><div>الموظف ${esc(r.operator)}</div><div>${esc(r.note)}</div></div>
   ${invoiceItems(r.items.map(l=>({...l,packSize:l.carton?l.factor:undefined})))}
-  <footer class="invoiceSummary"><div class="invoiceTotal"><span>إجمالي التوريد</span><strong>${cash(r.amount)}</strong></div></footer>
- </article><div class="actions">${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
+  <footer class="invoiceSummary"><div class="invoiceTotal"><span>${r.cancelled?'قيمة الفاتورة الملغاة':'إجمالي التوريد'}</span><strong>${cash(r.cancelled?total(r.items):r.amount)}</strong></div></footer>
+ </article><div class="actions supplyActions">${controls}${btn('print','طباعة','printer','btn primary')+btn('close','إغلاق','','btn ghost')}</div>`)
  modal.scrollTop=0
 }
 function stock(){
@@ -612,7 +645,7 @@ function storeBook(){
  ${btn('bookFilter','اليوم','','link','today')}${btn('bookFilter','الكل','','link','all')}</div>`
  const entries=rows.slice(0,bookLimit).map(r=>{
   const shift=r.kind==='shift',transfer=r.kind==='supply'
-  const desc=r.items?btn('supplyReceipt','عرض الفاتورة '+esc(short(r.id)),'','link',r.id):transfer?`<small>${quantityLabel(r.qty,r.unit)} × ${cash(r.price)}${r.carton?' · '+r.factor+' قطعة بالكرتونة':''}</small>`:''
+  const desc=r.items?btn('supplyReceipt','عرض الفاتورة '+esc(short(r.invoiceId||r.id)),'','link',r.id):transfer?`<small>${quantityLabel(r.qty,r.unit)} × ${cash(r.price)}${r.carton?' · '+r.factor+' قطعة بالكرتونة':''}</small>`:''
   return [`<bdi>${esc(r.businessDay)}</bdi><small>${esc(r.operator)} · ${time(r.time)}</small>`,
     pill(bookKinds[r.kind],shift?'orange':transfer?'purple':'blue')+(shift||transfer?' '+esc(r.name):'')+desc+(r.note?'<small>'+esc(r.note)+'</small>':''),
     shift?'—':cash(r.amount),shift?cash(r.amount):'—','<strong>'+cash(r.balance)+'</strong>',...(admin()?[transfer?'':ib('bookEdit','pencil','تعديل',r.id)]:[])]
@@ -1430,7 +1463,8 @@ function showError(e){
 }
 function mayAct(a,id){
  if(a==='supplyReceipt')return has('storeBook')
- if(['moveToStore','supplyOpen','supplyAdd','supplyRemove','startSupply'].includes(a))return view==='stock'&&has('stock')&&has('storeBook')
+ if(['supplyEdit','supplyCancel','supplyAdd','supplyRemove'].includes(a))return ['stock','storeBook'].includes(view)&&has('stock')&&has('storeBook')
+ if(['moveToStore','supplyOpen','startSupply'].includes(a))return view==='stock'&&has('stock')&&has('storeBook')
  if(['bookEntry','bookFilter','bookMore'].includes(a))return view==='storeBook'&&has('storeBook')
  if(a==='reuseExpense')return has('expense')
  if(['historyPage','historyBack','historyReset'].includes(a))return !!historyParty()
@@ -1461,6 +1495,8 @@ async function action(a,id){
  const p=m.goods.get(id),person=m.people.get(id)
  switch(a){
  case 'staffSignIn':if(freshDevice()&&localHost)return dialog('دخول موظف المحل',employeeFields(true),'employeeLogin','تسجيل الدخول');return
+ case 'supplyEdit':return supplyForm(currentSupply(id))
+ case 'supplyCancel':return supplyCancel(id)
  case 'supplyOpen':return supplyForm()
  case 'startSupply':return go('storeBook')
  case 'supplyAdd':return supplyAdd(p)
@@ -1635,6 +1671,7 @@ document.addEventListener('click',ev=>{
  if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
 })
 document.addEventListener('input',e=>{
+ if(e.target.closest('#cancelSupply'))return
  if(e.target.closest('#supplySheet'))return e.target.id==='supplyQuery'?supplySearch():supplyTotal()
  if(e.target.closest('[data-form=storeBook]'))return previewBook()
  if(e.target.id==='saleDiscount'&&isPos()){
@@ -1887,7 +1924,13 @@ document.addEventListener('submit',async e=>{
     return
    case 'storeBook':{
     const transfer=d.kind==='supply'
-    if(!has('storeBook')||d.rev&&!admin()||(transfer?view!=='stock'||!has('stock'):view!=='storeBook'))throw Error('ليست لديك صلاحية هذه الحركة')
+    if(!has('storeBook')||(transfer?!has('stock')||!(view==='stock'||view==='storeBook'&&d.rev):view!=='storeBook'||d.rev&&!admin()))throw Error('ليست لديك صلاحية هذه الحركة')
+    if(transfer&&d.rev)currentSupply(d.rev)
+    if(form.querySelector('#cancelSupply')){
+     if(!d.note.trim())throw Error('اكتب سبب الإلغاء')
+     event=stamp('storeBook',{kind:'supply',cancelled:true,rev:d.rev,amount:0,name:'فاتورة ملغاة',businessDay:d.businessDay,note:d.note.trim()})
+     break
+    }
     if(d.businessDay>daysAgo(0))throw Error('اختر اليوم أو تاريخًا سابقًا')
     const data=transfer?(form.querySelector('#supplySheet')?supplyTotal():bookTransferData(d)):{name:d.kind==='shift'?d.name.trim():bookKinds[d.kind],amount:amount(d.amount)}
     if(!data)throw Error('راجع أصناف فاتورة التوريد')
@@ -1939,6 +1982,7 @@ document.addEventListener('submit',async e=>{
    receipt(event.id)
    if(type==='invoice'&&form.dataset.print==='yes')await printCurrent()
   }
+  else if(type==='storeBook'&&event.cancelled)toast('تم إلغاء التوريد وإرجاع الكميات للمخزن')
   else if(type==='storeBook'&&event.items)supplyReceipt(event.id)
   else if(type==='storeBook'&&event.kind==='supply')toast('تم النقل للمحل بقيمة '+money(event.amount)+' ج.م')
   else if(type==='productStatus')toast(event.archived?'تم نقل الصنف إلى المحذوفات':'تم استرجاع الصنف إلى المخزون')
