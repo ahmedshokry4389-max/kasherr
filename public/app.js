@@ -572,7 +572,7 @@ function basketLine(l,i){
   `<input aria-label="الكمية" type="number" min="${step}" step="${step}" data-qty="${i}" value="${qty(l.qty)}">`
  const equivalent=pack||!isSale()&&unitName(p.unit)!=='قطعة'
  return `<tr class="line"><td class="lineNo">${i+1}</td><td class="lineName"><button class="itemName" data-a="replace" data-id="${i}" title="تغيير الصنف"><strong>${stockName(p,l.name)}</strong>${icon('chevron-down',15)}</button>${equivalent?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}${isSale()?saleWarning(p,l):''}</td><td data-label="الوحدة">${selector}</td>
-  <td data-label="الكمية"><div class="stepper">${ib('inc','plus','زيادة',i)}${quantityInput}${ib('dec','minus','تقليل',i)}</div>${split?portionButtons(l.packSize,i):''}</td>
+  <td data-label="الكمية"><div class="stepper">${ib('inc','plus','زيادة',i)}${quantityInput}${ib('dec','minus','تقليل',i)}</div></td>
   <td data-label="سعر الوحدة"><input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"></td>
   <td class="lineRemove">${ib('remove','trash-2','حذف',i)}</td></tr>`
 }
@@ -677,11 +677,6 @@ function assertAvailable(lines){
  assertListed(lines)
  if(isSale()&&!fitsStock(m.goods,lines))throw Error('إجمالي القطع والكراتين أكبر من المخزون المتاح')
 }
-function portionButtons(size,index,limit=Infinity){
- const choices=[250,500,750].filter(n=>size*n<=limit&&validInvoiceQty({packSize:size,qty:n},true))
- if(!choices.length)return ''
- return '<div class="portions">'+choices.map(n=>`<button type="button" data-a="portion" data-id="${index}:${n}" aria-label="${cartonText(n)} كرتونة">${cartonText(n)}</button>`).join('')+'</div>'
-}
 function checkLineQuantity(line){
  if(!validInvoiceQty(line,isSale())){
   if(line.packSize)throw Error('الكرتونة '+line.packSize+' قطعة. الكمية تعادل '+stockQty(line)/1000+' قطعة. اختَر عدد قطع صحيح.')
@@ -745,10 +740,13 @@ function chooseItem(p,pack=cartonMode.sale,scanned=false){
  if(pack&&!old&&p.packSize){
   const left=p.stock-cart().reduce((n,l)=>n+(l.key===p.key?stockQty(l):0),0)
   if(left<p.packSize*1000){
-   const choices=portionButtons(p.packSize,'add',left)
-   if(!choices)throw Error('المخزون لا يكفي لبيع كسر كرتونة. راجع المتاح بالقطعة.')
-   dialog('اختَر كسر الكرتونة',`<p>${esc(p.name)} · المتاح ${quantityLabel(left,p.unit)}</p>${choices}`)
-   modal.dataset.portionKey=p.key
+   const possible=[250,500,750].some(qty=>qty*p.packSize<=left&&validInvoiceQty({packSize:p.packSize,qty},true))
+   if(!possible)throw Error('المخزون لا يكفي لبيع كسر كرتونة. راجع المتاح بالقطعة.')
+   dialog('كمية البيع بالكرتونة',`<div class="stack">
+    <p>${esc(p.name)} · المتاح ${quantityLabel(left,p.unit)} · الكرتونة ${packLabel(p)}</p>
+    <input type="hidden" name="id" value="${esc(p.key)}"><input type="hidden" name="rev" value="${esc(p.id)}">
+    <label>الكمية بالكرتونة<input name="quantity" type="text" dir="ltr" autocomplete="off" required autofocus placeholder="1/2"></label>
+   </div>`,'saleFraction','إضافة للفاتورة')
    return
   }
  }
@@ -1190,7 +1188,7 @@ function help(){
  <h2>الصلاحية والتالف</h2><p>أدخل تاريخ انتهاء الرصيد الافتتاحي في بيانات الصنف، ثم تاريخ الدفعة في كل فاتورة شراء. سجّل دفعات الصنف بالوحدة نفسها وتواريخ مختلفة في فواتير منفصلة. يظهر التنبيه قبل ٣٠ يومًا وعند الانتهاء. لتسجيل خسارة من المخزون، اختر تالف / هالك بجوار الصنف وحدّد الدفعة والسبب.</p>
  <h2>الكراتين والقطع</h2><p>عند إضافة صنف اختَر قطعة أو كرتونة. للكرتونة أدخل عدد القطع فيها والأسعار والرصيد وحد التنبيه بالكراتين. راجع حساب القطعة قبل الحفظ. عند التعديل يمكنك تعديل أسعار القطعة والكرتونة بشكل مستقل. في المشتريات حدّد عدد القطع أو عدد الكراتين لكل إضافة، حتى عند مسح الباركود. في المبيعات يضيف المسح الصنف بالوحدة المختارة، ولو عنده باركودان يضيف كل باركود الوحدة الخاصة به.</p>
  <h2>الأصناف والبيع</h2><p>أضف الأصناف ورصيد البداية في المخزون. اضغط «مسح باركود» لاستخدام الكاميرا، أو استخدم قارئ الباركود المضبوط على Enter. الصنف المسجّل يدخل الفاتورة تلقائيًا. الباركود الجديد يفتح إضافة صنف من المخزون فقط لو عندك الصلاحية. تقدر تمسح باركود القطعة والكرتونة من الزر بجوار كل حقل. عدّل الكمية أو سعر الوحدة داخل الفاتورة.</p>
- <h2>بيع كسور الكرتونة</h2><p>اختَر بالكرتونة ثم اكتب في الكمية ¼ أو ½ أو ¾ أو 1/2 أو 1.5. أزرار الكسور تستبدل الكمية بالكامل. تُحسب القيمة من سعر الكرتونة ويجب أن يعادل الكسر عدد قطع صحيحًا.</p>
+ <h2>بيع كسور الكرتونة</h2><p>اختَر بالكرتونة ثم اكتب في الكمية ¼ أو ½ أو ¾ أو 1/2 أو 1.5. تُحسب القيمة من سعر الكرتونة ويجب أن يعادل الكسر عدد قطع صحيحًا.</p>
  <h2>الدفع والخصم</h2><p>«نقدي» يسجّل المبلغ في الدرج. «بطاقة» يسجّل التحصيل أو الرد خارج الدرج بعد تنفيذه على الماكينة. اختر «آجل» لتحميل كامل الفاتورة على العميل أو «دفع جزئي» وأدخل الجزء النقدي عند التأكيد. لتحصيل الباقي افتح «العملاء» واضغط «سداد». خصم البيع بالجنيه أو بالنسبة متاح لمن يملك صلاحية تغيير السعر، ويُراعى في المرتجعات.</p>
  <h2>سجل تعاملات العميل</h2><p>من «العملاء» اضغط اسم العميل لمراجعة مشترياته وسداداته ومرتجعاته والرصيد بعد كل حركة. حدّد التواريخ لطباعة كشف الفترة أو اضغط رقم الحركة لعرض تفاصيلها. اختَر اسم العميل عند البيع النقدي أيضًا عشان تظهر الفاتورة في سجله.</p>
  <h2>حسابات الموردين</h2><p>اختر اسم المورد في فاتورة الشراء حتى لو هتدفع بالكامل. اختر نقدي أو بطاقة أو آجل أو دفع جزئي. في الدفع الجزئي أدخل ما دفعته نقدًا عند التأكيد. اختر خصمًا بالجنيه أو بالنسبة لتخفيض تكلفة الشراء والمستحق للمورد. من «الموردون» اضغط اسم المورد لعرض المشتريات والدفعات والمرتجعات والرصيد بعد كل حركة. حدّد الفترة للطباعة أو اختر «سداد للمورد» لدفع جزء من المستحق الحالي أو كله.</p>
@@ -1276,7 +1274,7 @@ function mayAct(a,id){
  if(a==='payment')return isPos()&&has(view)&&(['cash','card'].includes(id)||canDefer())
  if(a==='scan')return id?has('product'):scanView()&&has(view)
  if(['go','menu','close','print','profile','logout','sync','receipt'].includes(a))return true
- if(['portion','tier','hold','held','resume','discard','replace','cancelReplace','newInvoice','mode','add','inc','remove','dec','clear','checkout'].includes(a))return isPos()&&has(view)
+ if(['tier','hold','held','resume','discard','replace','cancelReplace','newInvoice','mode','add','inc','remove','dec','clear','checkout'].includes(a))return isPos()&&has(view)
  if(['openTill','closeTill','tillReport'].includes(a))return has('shifts')
  if(a==='refund')return mayReturn(m.invoices.get(id))
  if(a==='allBack')return allowed('returns')
@@ -1401,18 +1399,6 @@ async function action(a,id){
   if(innerWidth>850)$('#query').focus()
   return
  case 'setupPack':return editProduct(id,true)
- case 'portion':{
-  const [index,n]=id.split(':')
-  if(!isSale())return
-  if(index==='add'){
-   addItem(modal.dataset.portionKey,true,+n/1000)
-   modal.close()
-  }else{
-   setQuantity(+index,+n)
-   saveDesk();$('#basket').innerHTML=basket()
-  }
-  return
- }
  case 'add':return chooseItem(p)
  case 'inc':setQuantity(+id,cart()[+id].qty+1000);saveDesk();$('#basket').innerHTML=basket();return
  case 'remove':case 'dec':{
@@ -1639,6 +1625,15 @@ document.addEventListener('submit',async e=>{
   }
   if(db.state.config?.staff&&['login','recover'].includes(type))throw Error('استخدم تسجيل دخول الموظفين')
   if(db.state.revoked||locked()&&!['login','recover'].includes(type))throw Error('سجّل الدخول أولًا')
+  if(type==='saleFraction'){
+   if(!isSale()||!has('sale'))throw Error('ليست لديك صلاحية البيع')
+   const p=m.goods.get(d.id)
+   if(!p||p.id!==d.rev)throw Error('تغيّرت بيانات الصنف. أعد اختياره.')
+   addItem(p.key,true,cartonQuantity(d.quantity)/1000)
+   modal.close()
+   if(innerWidth>850)$('#query').focus()
+   return
+  }
   if(type==='purchaseChoice'){
    if(view!=='buy'||!has('buy'))throw Error('ليست لديك صلاحية الشراء')
    const p=m.goods.get(d.id)
