@@ -342,6 +342,17 @@ try{
  assert.match(bytes.subarray(-90).toString(),/%%EOF/)
  if(output)await file.saveAs(join(output,'supplier.pdf'))
  await page.locator('.historyRows [data-a=receipt]').first().click()
+ for(const width of [360,1366]){
+  await page.setViewportSize({width,height:900})
+  for(const [action,label] of Object.entries({pdf:'تحميل PDF',whatsapp:'واتساب',sharePdf:'مشاركة PDF'})){
+   const button=page.locator('dialog [data-a='+action+']')
+   assert.equal((await button.innerText()).trim(),label)
+   const box=await button.boundingBox()
+   assert.ok(box&&box.x>=0&&box.x+box.width<=width)
+  }
+  await page.click('dialog [data-a=sharePdf]')
+  await checkShare(/فاتورة شراء.*[.]pdf$/)
+ }
  await page.click('dialog [data-a=whatsapp]')
  await checkShare(/فاتورة شراء.*[.]pdf$/)
  await page.evaluate(()=>{window.noFiles=true})

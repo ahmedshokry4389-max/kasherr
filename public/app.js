@@ -1399,7 +1399,7 @@ function invoiceBody(r,title){
    </footer>
  </article>`
 }
-const exportButtons=(id='')=>btn('pdf','تحميل PDF','','btn ghost',id)+btn('whatsapp','واتساب PDF','','btn whats',id)
+const exportButtons=(id='')=>btn('pdf','تحميل PDF','','btn ghost',id)+btn('whatsapp','واتساب','','btn whats',id)+btn('sharePdf','مشاركة PDF','','btn ghost',id)
 const dueText=n=>n<0?'مقدم '+money(-n):money(n)
 function statementDoc(p){
  const {from,to}=historyView
@@ -1439,10 +1439,11 @@ function exportDoc(id){
 async function exportAction(a,id){
  const doc={...exportDoc(id),shop:m.shop.name,logo:document.querySelector(".brand img.customLogo")}
  const file=documentPdf(doc)
- if(a==='whatsapp'){
+ if(a==='whatsapp'||a==='sharePdf'){
   const data={files:[file]}
   try{
    if(navigator.share&&navigator.canShare?.(data)){
+    if(a==='whatsapp')toast('اختر واتساب ثم جهة الاتصال لمشاركة ملف PDF')
     await navigator.share(data)
     return
    }
@@ -1450,6 +1451,7 @@ async function exportAction(a,id){
  }
  saveFile(file)
  if(a==='whatsapp')toast('تم تنزيل ملف PDF. افتح واتساب واختر المحادثة ثم أرفقه من التنزيلات')
+ if(a==='sharePdf')toast('تعذّرت المشاركة المباشرة. شارك ملف PDF من التنزيلات')
 }
 function shortages(){
  return m.low.map(p=>{
@@ -1685,7 +1687,7 @@ function showError(e){
 }
 function mayAct(a,id){
  if(['daily','trash','trashChange'].includes(a))return admin()
- if(['night','pdf','whatsapp'].includes(a))return true
+ if(['night','pdf','whatsapp','sharePdf'].includes(a))return true
  if(a==='shortages')return has('stock')
  if(a==='supplyReceipt')return has('storeBook')
  if(['supplyEdit','supplyCancel','supplyAdd','supplyRemove'].includes(a))return ['stock','storeBook'].includes(view)&&has('stock')&&has('storeBook')
@@ -1784,7 +1786,7 @@ async function action(a,id){
  }
  case 'close':return modal.close()
  case 'appearance':return editAppearance(m.shop,modal,dialog,icon)
- case 'pdf':case 'whatsapp':return exportAction(a,id)
+ case 'pdf':case 'whatsapp':case 'sharePdf':return exportAction(a,id)
  case 'shortages':if(has('stock'))showShortages();return
  case 'night':{
   const night=document.documentElement.toggleAttribute('data-night')
