@@ -6,11 +6,74 @@ import {join} from 'node:path'
 import {once} from 'node:events'
 import {makeServer} from '../server.js'
 import {employeeView,fromEmployeeView} from '../public/scope.js'
-import {stamp,valid,project,stats,partyStatement,supplierTotals,day,storeStatement,storeTransfer,appendEvent} from '../public/model.js'
+import {stamp,valid,project,stats,partyStatement,supplierTotals,day,storeStatement,storeTransfer,appendEvent,saleRisks,refundQuote} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'وزن',category:'خضار',code:'001',unit:'كجم',open:1000,min:500,cost:1500,price:2300})
 const customer=stamp('party',{key:'c',kind:'customer',name:'محمد',phone:''})
 const item={key:'p',name:'وزن',unit:'كجم',qty:500,cost:1500,price:2300}
 const sale=stamp('sale',{party:'c',paid:1000,lines:[item]})
+test('cost warnings use actual lots, cartons and proportional discounts without consuming inventory',()=>{
+ const m=project([product])
+ assert.deepEqual(saleRisks(m.goods,[item],400),[])
+ assert.deepEqual(saleRisks(m.goods,[item],401),[{name:item.name}])
+ assert.equal(saleRisks(m.goods,[{...item,packSize:2,price:2999,qty:1000}]).length,1)
+ assert.equal(m.goods.get('p').stock,1000)
+ const clerk={active:true,key:'employee',role:'cashier'}
+ const view=employeeView(project([{...product,price:1200}]),clerk,'d',1)
+ assert.equal(view.products[0].lots[0].value,0)
+ assert.equal(saleRisks(fromEmployeeView(view,[]).goods,[{...item,price:1200}]).length,1)
+})
+test('void and restore net credit, stock, profit, cash and statements without reopening yesterday',()=>{
+ const initial=stamp('open',{device:'d',amount:200})
+ const bill={...sale,device:'d',shift:initial.id}
+ const close=stamp('close',{device:'d',shift:initial.id,expected:1200,amount:1200})
+ const current=stamp('open',{device:'d',amount:3000})
+ const cancel=stamp('invoiceTrash',{device:'d',shift:current.id,hidden:true,original:bill.id,rev:bill.id,reason:'خطأ'})
+ const restore=stamp('invoiceTrash',{...cancel,rev:cancel.id,hidden:false})
+ const history=[product,customer,initial,bill,close,current]
+ const m=project(history)
+ assert.ok(valid(cancel)&&valid(restore))
+ appendEvent(m,cancel)
+ assert.equal(m.goods.get('p').stock,1000)
+ assert.equal(m.shifts.get(initial.id).expected,1200)
+ assert.equal(m.shifts.get(current.id).expected,2000)
+ assert.equal(m.people.get('c').balance,0)
+ assert.equal(partyStatement(m.journal,customer).balance,0)
+ assert.equal(stats(m.journal).profit,0)
+ assert.equal(stats(m.journal).sale,0)
+ assert.throws(()=>appendEvent(m,cancel),/حالة/)
+ assert.throws(()=>refundQuote(m,bill.id,[]),/ملغاة/)
+ appendEvent(m,restore)
+ assert.equal(m.people.get('c').balance,150)
+ assert.equal(stats(m.journal).profit,400)
+ assert.equal(m.shifts.get(current.id).expected,3000)
+ assert.equal(m.goods.get('p').stock,500)
+ assert.throws(()=>appendEvent(m,restore))
+ const replay=project([...history,cancel,restore])
+ assert.deepEqual(stats(replay.journal),stats(m.journal))
+ const clerk={active:true,key:'employee',role:'cashier'}
+ assert.throws(()=>appendEvent(fromEmployeeView(employeeView(m,clerk,'d',3),[]),{...cancel,actor:'employee'}),/صلاحية/)
+})
+test('purchase cancellation checks the source lot and card reversals never affect the drawer',()=>{
+ const vendor=stamp('party',{key:'v',kind:'supplier',name:'المورد',phone:''})
+ const purchase=stamp('buy',{party:'v',lines:[{...item,qty:1000,price:2100}],paid:2000,discount:100,method:'card'})
+ const cancel=stamp('invoiceTrash',{hidden:true,original:purchase.id,rev:purchase.id,reason:'خطأ'})
+ const restore=stamp('invoiceTrash',{...cancel,hidden:false,rev:cancel.id})
+ const history=[product,vendor,purchase]
+ const m=project([...history,cancel])
+ assert.equal(m.goods.get('p').stock,1000)
+ assert.equal(m.goods.get('p').cost,1500)
+ assert.equal(m.journal.reduce((n,r)=>n+(r.card||0),0),0)
+ assert.equal(m.journal.reduce((n,r)=>n+Math.abs(r.cash),0),0)
+ assert.equal(supplierTotals(m.journal,m.people).get('v').paid,0)
+ appendEvent(m,restore)
+ assert.equal(m.goods.get('p').stock,2000)
+ assert.equal(m.goods.get('p').cost,2000)
+ assert.equal(stats(m.journal).buy,2000)
+ const moved=project([...history,customer,{...sale,lines:[{...item,qty:1500}]}])
+ assert.throws(()=>appendEvent(moved,cancel))
+ assert.equal(moved.goods.get('p').stock,500)
+ assert.equal(moved.invoices.get(purchase.id).voided,undefined)
+})
 test('shop transfers consume warehouse stock once and manual shifts stay outside the till',()=>{
  const p=stamp('product',{key:'oil',name:'زيت',category:'بقالة',code:'7',unit:'قطعة',open:24000,min:0,cost:500,price:1000,packSize:12,packPrice:10500})
  const first=stamp('storeBook',{businessDay:'2026-12-20',kind:'opening',name:'بداية',note:'',amount:100000})
@@ -187,7 +250,7 @@ test('sync authentication, duplicate retry, rollback, pagination and persistence
   server=makeServer(folder,key).listen(0,'127.0.0.1')
   await once(server,'listening')
  }
- const post=(events,since=0,auth=key,storeId='')=>fetch('http://127.0.0.1:'+server.address().port+'/sync',{method:'POST',headers:{Authorization:'Bearer '+auth},body:JSON.stringify({events,since,storeId})})
+ const post=(events,since=0,auth=key,storeId='',invoiceCorrections=false)=>fetch('http://127.0.0.1:'+server.address().port+'/sync',{method:'POST',headers:{Authorization:'Bearer '+auth},body:JSON.stringify({events,since,storeId,invoiceCorrections})})
  try{
   await start()
   assert.equal((await fetch('http://127.0.0.1:'+server.address().port+'/health')).status,200)
@@ -204,6 +267,16 @@ test('sync authentication, duplicate retry, rollback, pagination and persistence
   await start()
   const tail=await (await post([],200,key,data.store)).json()
   assert.equal(tail.rows.length,3)
+  const cancel=stamp('invoiceTrash',{hidden:true,original:sale.id,rev:sale.id,reason:'تصحيح'})
+  const change=events=>post(events,203,key,data.store,true)
+  assert.equal((await change([cancel])).status,200)
+  assert.equal((await post([],203)).status,409)
+  assert.equal((await change([stamp('invoiceTrash',cancel)])).status,409)
+  assert.equal((await (await change([cancel])).json()).rows.length,1)
+  const restored=stamp('invoiceTrash',{...cancel,rev:cancel.id,hidden:false})
+  const results=await (await change([restored])).json()
+  assert.equal(results.rows.length,2)
+  assert.equal(project([product,customer,sale,...results.rows.map(r=>r.event)]).goods.get('p').stock,500)
  }finally{
   if(server.listening){server.close();await once(server,'close')}
   rmSync(folder,{recursive:true,force:true})

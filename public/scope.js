@@ -1,5 +1,5 @@
 import {can,isAdmin} from './access.js'
-import {project,appendEvent,reindex} from './model.js'
+import {costFlags,project,appendEvent,reindex} from './model.js'
 
 // Apply the same invoice rules to the server response and the receipt viewer.
 export function canReadRow(m,user,r){
@@ -30,7 +30,7 @@ export function employeeView(m,user,device,seq){
     // in the employee catalog (including on clients awaiting an update).
     if(p.archived&&!has('saleReturn')&&!has('buyReturn')&&!has('product'))continue
     const list=p.archived?archived:products
-    list.push(cost?p:{...p,cost:0,packCost:undefined,lots:withoutCost(p.lots)})
+    list.push(cost?p:{...p,cost:0,packCost:undefined,restrictedCost:true,lots:p.lots.map(l=>({...l,value:0,...(has('sale')?{costFlags:costFlags(p,l)}:{})}))})
   }
   const parties=[]
   for(const p of m.people.values()){
@@ -50,6 +50,7 @@ export function employeeView(m,user,device,seq){
       continue
     }
     const row={...r}
+    delete row.beforeQuotes;delete row.reappliedProfit
     if(!accounts)row.profit=0
     if(!cost){
       if(r.type==='waste')row.sum=0

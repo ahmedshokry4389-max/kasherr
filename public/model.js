@@ -74,7 +74,7 @@ export const day=time=>{
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
 }
 export const stamp=(type,data)=>({v:2,...data,type,id:uid(),time:Date.now()})
-export const cashTypes=['sale','buy','payment','expense','refund']
+export const cashTypes=['sale','buy','payment','expense','refund','invoiceTrash']
 const str=x=>typeof x==='string'&&x.trim().length>0&&x.length<=150
 const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e12
 const packSize=n=>Number.isSafeInteger(n)&&n>=2&&n<=1000000
@@ -245,6 +245,7 @@ export function valid(e){
   if(e.actor!==undefined&&(!str(e.actor)||!encoded(e.signature,88)))return false
   if(e.shift!==undefined&&!str(e.shift)||e.device!==undefined&&!str(e.device))return false
   switch(e.type){
+    case 'invoiceTrash':return e.v===2&&str(e.original)&&str(e.rev)&&str(e.reason)&&typeof e.hidden==='boolean'
     case 'storeBook':return validStoreEntry(e)
     case 'staff':return str(e.key)&&str(e.name)&&validAccess(e)&&typeof e.active==='boolean'&&
       authFields(e.auth)
@@ -330,6 +331,7 @@ function saveStaff(m,e){
 export function refundQuote(m,original,items){
   const source=m.invoices.get(original)
   ensure(source,'الفاتورة الأصلية غير موجودة')
+  ensure(!source.voided,'الفاتورة ملغاة')
   ensure(array(items),'اختر كمية واحدة على الأقل')
   const seen=new Set()
   let amount=0,profit=0
@@ -461,6 +463,110 @@ function member(m,e){
   if(prev&&prev.auth.pub!==e.auth.pub)changes.push(['password',null,'تغيير كلمة المرور'])
   audit(m,e,e.name,changes)
 }
+// Quote the same FEFO allocations and proportional discount as a posted sale.
+// Restricted tills use only below-cost flags, never confidential lot values.
+export function costFlags(p,lot){
+ const flags={}
+ for(const pack of [false,true])for(const wholesale of [false,true]){
+  const price=unitPrice(p,pack,true,wholesale)
+  if(price==null||pack&&!p.packSize)continue
+  flags[(pack?'pack':'unit')+(wholesale?'Bulk':'')]=BigInt(price)*BigInt(lot.qty)<BigInt(lot.value)*1000n*BigInt(pack?p.packSize:1)
+ }
+ return flags
+}
+export function saleRisks(goods,lines,discount=0){
+ const copies=new Map(),warnings=[]
+ let cumulative=0,allocated=0
+ const gross=total(lines)
+ for(const l of lines){
+  if(!copies.has(l.key)){
+   const p=goods.get(l.key)
+   if(!p)throw Error('راجع الصنف قبل البيع')
+   copies.set(l.key,{...p,lots:p.lots.map(lot=>({...lot}))})
+  }
+  const p=copies.get(l.key),value=lineTotal(l.price,l.qty)
+  cumulative+=value
+  const next=discount&&gross?share(discount,cumulative,gross):0
+  const net=value-(next-allocated)
+  allocated=next
+  const parts=take(p,stockQty(l))
+  if(p.restrictedCost){
+   const k=(l.packSize?'pack':'unit')+(l.wholesale?'Bulk':'')
+   const listed=unitPrice(p,!!l.packSize,true,!!l.wholesale)
+   if(l.price<=listed&&parts.some(lot=>lot.costFlags?.[k]))warnings.push({name:l.name})
+   else if(l.price<listed||net<value||parts.some(lot=>lot.costFlags?.[k]===undefined))warnings.push({name:l.name,unknown:true})
+  }else if(net<valueOf(parts))warnings.push({name:l.name})
+ }
+ return warnings
+}
+// Reversals are posted today. Closed shifts and the original journal remain intact.
+function changeInvoice(m,e,row){
+ const source=m.invoices.get(e.original)
+ ensure(source&&source.id!==e.id&&str(e.reason)&&typeof e.hidden==='boolean','راجع الفاتورة وسبب العملية')
+ ensure((source.trashRev||source.id)===e.rev&&!!source.voided!==e.hidden,'تغيّرت حالة الفاتورة. راجع السلة')
+ ensure(!source.returned.some(Boolean),'لا يمكن إلغاء فاتورة لها مرتجعات')
+ const sale=source.type==='sale',out=sale!==e.hidden
+ const products=new Map(),quotes=new Map(),lines=[]
+ for(const l of source.lines){
+  const original=m.goods.get(l.key)
+  ensure(original&&!original.archived,'استرجع الصنف المحذوف أولًا')
+  if(!products.has(l.key))products.set(l.key,{...original,lots:original.lots.map(x=>({...x}))})
+  const p=products.get(l.key),n=stockQty(l)
+  const copy={...l}
+  if(out){
+   ensure(p.stock>=n,'رصيد المخزن لا يكفي للصنف '+p.name)
+   if(!sale)ensure(p.lots.filter(x=>x.source===source.id).reduce((a,x)=>a+x.qty,0)>=n,'صُرف من دفعة الشراء للصنف '+p.name+'، راجع الحركات المرتبطة أولًا')
+   copy.allocations=take(p,n,sale?null:x=>x.source===source.id)
+   copy.costValue=valueOf(copy.allocations)
+  }else{
+   ensure(l.allocations.reduce((a,x)=>a+x.qty,0)===n,'تعذّر تحديد الدفعات الأصلية')
+   for(const lot of l.allocations)receive(p,lot)
+  }
+  if(!sale){
+   const q=quotes.get(l.key)||{qty:0,value:0,pack:false}
+   q.qty+=n;q.value+=lineTotal(l.price,l.qty)-(l.discount||0);q.pack||=!!l.packSize
+   quotes.set(l.key,q)
+  }
+  lines.push(copy)
+ }
+ for(const [key,p] of products){
+  const target=m.goods.get(key)
+  target.stock=p.stock;target.lots=p.lots
+  if(!sale){
+   const q=quotes.get(key),old={cost:target.cost,packCost:target.packCost}
+   if(e.hidden){
+    if(target.stock>0){
+     target.cost=Math.round(valueOf(target.lots)*1000/target.stock)
+     if(target.packSize)target.packCost=Math.round(valueOf(target.lots)*1000*target.packSize/target.stock)
+    }else if(source.beforeQuotes?.has(key))Object.assign(target,source.beforeQuotes.get(key))
+   }else{
+    source.beforeQuotes.set(key,old)
+    target.cost=Math.round(q.value*1000/q.qty)
+    if(target.packSize&&q.pack)target.packCost=Math.round(q.value*1000*target.packSize/q.qty)
+    else delete target.packCost
+   }
+   audit(m,e,target.name,diff(old,target,['cost','packCost']))
+  }
+ }
+ const sign=e.hidden?-1:1
+ Object.assign(row,{type:e.hidden?'refund':source.type,kind:source.type,correction:e.hidden?'cancel':'restore',
+  original:source.id,reason:e.reason,party:source.party,sum:source.sum,paid:source.paid,cash:source.cash*sign,lines})
+ if(source.card)row.card=source.card*sign
+ if(source.discount)row.discount=source.discount
+ if(source.discountRate)row.discountRate=source.discountRate
+ if(sale){
+  if(!e.hidden){
+   source.lines=lines.map(l=>({...l}))
+   source.reappliedProfit=source.sum-lines.reduce((n,l)=>n+l.costValue,0)
+  }
+  row.profit=sign*(source.reappliedProfit??source.profit)
+ }
+ if(source.party)adjust(m.people.get(source.party),sign*(source.sum-source.paid))
+ source.voided=e.hidden;source.trashRev=e.id
+ source.trashInfo={time:e.time,operator:row.operator,reason:e.reason}
+ m.hasCorrections=true
+ audit(m,e,'فاتورة '+source.id.slice(0,8).toUpperCase(),[['invoiceTrash',e.hidden?'سارية':'ملغاة',(e.hidden?'إلغاء':'استعادة')+' · '+e.reason]])
+}
 function adjust(person,amount){
   const net=person.balance-(person.advance||0)+amount
   person.balance=Math.max(0,net)
@@ -541,6 +647,7 @@ function apply(m,e,verify){
   if(cashTypes.includes(e.type)&&e.device&&active.has(e.device))ensure(e.shift,'اربط الحركة بالوردية المفتوحة')
   const shift=e.shift?getShift(m,e):null
   const row={v:e.v,device:e.device,id:e.id,time:e.time,type:e.type,actor:e.actor,operator,shift:e.shift,date:day(e.time),sum:0,profit:0,cash:0}
+  if(e.type==='invoiceTrash')changeInvoice(m,e,row)
   if(e.type==='sale'||e.type==='buy'){
     const sale=e.type==='sale'
     const person=people.get(e.party)
@@ -562,6 +669,7 @@ function apply(m,e,verify){
     }
     let cumulative=0,allocated=0
     const purchases=new Map()
+    if(!sale)row.beforeQuotes=new Map()
     for(const l of row.lines){
       const p=goods.get(l.key)
       const qty=stockQty(l),value=lineTotal(l.price,l.qty)
@@ -593,6 +701,7 @@ function apply(m,e,verify){
     }
     for(const [key,buy] of purchases){
       const p=goods.get(key),old={cost:p.cost,packCost:p.packCost}
+      row.beforeQuotes.set(key,old)
       p.cost=Math.round(buy.value*1000/buy.qty)
       if(p.packSize&&buy.packed)p.packCost=Math.round(buy.value*1000*p.packSize/buy.qty)
       else delete p.packCost
@@ -716,7 +825,7 @@ export function appendEvent(m,e,verify){
     }
     m.journal.splice(lo,0,row)
   }
-  if(e.type==='storeBook'&&e.kind==='supply'||['sale','buy','count','waste','refund','party','product','productStatus'].includes(e.type))reindex(m)
+  if(e.type==='storeBook'&&e.kind==='supply'||['sale','buy','count','waste','refund','party','product','productStatus','invoiceTrash'].includes(e.type))reindex(m)
   return m
 }
 // Cash paid to a supplier leaves the drawer. The statement shows that

@@ -1,4 +1,4 @@
-const version='baqala-v42'
+const version='baqala-v43'
 const files=['/','/index.html','/app.webmanifest','/mark.svg','/style.css','/app.js','/documents.js','/appearance.js','/scanner.js','/zxing.js','/auth.js','/access.js','/scope.js','/art.js','/icons.js','/model.js','/storage.js','/cairo-arabic-wght-normal.woff2','/cairo-latin-wght-normal.woff2']
 self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(files))))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
