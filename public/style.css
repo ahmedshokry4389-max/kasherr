@@ -685,11 +685,6 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .billTable{table-layout:fixed;font-size:13px;font-variant-numeric:tabular-nums}
 .billTable th,.billTable td{padding:6px 2px;text-align:center;white-space:normal;overflow-wrap:anywhere}
 .billTable th{position:sticky;top:0;z-index:1;background:var(--tone-soft);color:var(--tone-ink)}
-.billTable :is(th,td):first-child{text-align:right;padding-inline-start:10px}
-.billTable th:nth-child(2){width:94px}
-.billTable th:nth-child(3){width:74px}
-.billTable th:nth-child(4){width:18%}
-.billTable th:nth-child(5){width:32px}
 .billTable tr.line:nth-child(even){background:color-mix(in srgb,var(--quiet),white 48%)}
 .billTable td strong{display:block;line-height:1.5;margin-bottom:3px}
 .billTable .line .lineUnit{display:block;margin-inline-start:0;max-width:100%;width:109px;height:26px;font-size:11px;padding:0 2px}
@@ -768,10 +763,6 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  .salePick>small{font-size:10px;margin:0}
  .billParty,.billHead,.salePOS .checkout{padding:7px}
  .billParty .link,.billTable :is(th,td),.billTable .line input{font-size:11px}
- .billTable :is(th,td):first-child{padding-inline-start:4px}
- .billTable th:nth-child(2){width:76px}
- .billTable th:nth-child(3){width:56px}
- .billTable th:nth-child(5){width:26px}
  .billTable .stepper .ib{width:18px}
  .salePOS .billSubtotal,.saleMethods button{font-size:12px}
  #saleDiscount{width:60px}
@@ -1001,16 +992,19 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .salePOS .lines{height:auto;max-height:none;overflow:visible;min-height:clamp(195px,calc(100dvh - 480px),570px)}
 .salePOS .billTable :is(th,td){border:1px solid var(--field);padding:10px 8px;font-size:14px}
 .salePOS .billTable th{position:static;width:auto;background:var(--tone-soft-hover)}
-.salePOS .billTable th:nth-child(2){width:15%}
-.salePOS .billTable th:nth-child(3){width:15%}
-.salePOS .billTable th:nth-child(4){width:12%}
-.salePOS .billTable th:nth-last-child(2){width:14%}
+.entryRow{display:flex;align-items:center;gap:12px;padding:0 16px 12px}
+.entryRow .itemSearch{flex:1;min-width:0}
+.salePOS .billTable th:first-child{width:40px}
+.salePOS .billTable th:nth-child(3){width:16%}
+.salePOS .billTable th:nth-child(4){width:17%}
+.salePOS .billTable th:nth-child(5){width:14%}
+.purchasePOS .billTable th:nth-child(6){width:145px}
 .salePOS .billTable th:last-child{width:46px}
-.purchasePOS .billTable th:nth-child(5){width:145px}
+.salePOS .billTable .lineName,.salePOS .billTable th:nth-child(2){text-align:start}
+.billTable .lineNo{font-weight:750;color:var(--muted)}
 .salePOS .billTable .line .lineUnit{height:36px;width:100%;font-size:13px;padding-inline:5px}
 .salePOS .billTable .line input{height:36px;font-size:14px;min-width:0}
 .salePOS .billTable .stepper .ib{width:26px;flex:none}
-.salePOS .billTable .line td:nth-last-child(2){color:var(--tone-ink);font-size:16px}
 .itemName{width:100%;justify-content:space-between;text-align:start;overflow-wrap:anywhere;color:var(--tone-ink);min-height:35px}
 .itemName strong{min-width:0}
 @media screen{
@@ -1051,17 +1045,48 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  .salePOS .billHead h2{font-size:14px}
  .salePOS .billParty{flex-wrap:wrap}
  .salePOS .lines{min-height:0}
- .salePOS .billTable,.salePOS .billTable tbody{display:block}
- .billTable thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
- .salePOS .billTable tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0;border:0}
- .salePOS .billTable td{display:block;border-width:1px 0 0 1px;padding:7px}
- .billTable .entryRow td,.billTable .line td:first-child{grid-column:1/-1}
  .entryTools{gap:5px;justify-content:space-between}
  .entryTools .scanBtn{font-size:12px;padding:0 7px}
- .salePOS .billTable td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px;margin-bottom:3px}
- .salePOS .billTable .line{position:relative;border-top:2px solid var(--tone-line)}
- .salePOS .billTable .line td:first-child{padding-inline-end:46px;background:var(--tone-soft)}
- .salePOS .billTable .line td:last-child:not(:first-child){position:absolute;left:6px;top:6px;border:0;padding:0;width:32px}
- .purchasePOS .billTable .line td:nth-last-child(2){grid-column:1/-1}
+ .entryRow{padding:0 9px 9px;flex-wrap:wrap;gap:7px}
+ .entryRow .itemSearch{flex-basis:100%}
+ .entryTools{width:100%}
+ .salePOS .billTable :is(th,td){font-size:13px;padding:5px 3px}
+ .salePOS .billTable th:first-child{width:28px}
+ .salePOS .billTable th:last-child{width:34px}
+ .salePOS .billTable .stepper .ib{width:22px}
+ .purchasePOS .billTable th:nth-child(6){width:130px}
+}
+@media(max-width:680px){
+ .salePOS .billTable,.salePOS .billTable :is(thead,tbody){display:block}
+ .salePOS .billTable tr{display:grid;grid-template-columns:24px minmax(0,1fr) 23% 22% 32px;align-items:stretch;border-top:1px solid var(--field);padding:0}
+ .salePOS .billTable tr :is(th,td):nth-child(n){width:auto;min-width:0;padding:4px 3px;font-size:12px;border-width:0 0 0 1px;display:flex;justify-content:center;align-items:center}
+ .salePOS .billTable thead th:nth-child(3),.purchasePOS .billTable thead th:nth-child(6){display:none!important}
+ .salePOS .billTable .line .lineNo{grid-area:1/1/3/2}
+ .salePOS .billTable .line .lineName{grid-area:1/2;flex-direction:column;align-items:stretch;padding-bottom:0}
+ .salePOS .billTable .line td[data-label="الوحدة"]{grid-area:2/2;padding-top:0}
+ .salePOS .billTable .line td[data-label="الكمية"]{grid-area:1/3/3/4}
+ .salePOS .billTable .line td[data-label="سعر الوحدة"]{grid-area:1/4/3/5}
+ .purchasePOS .billTable .line td:is([data-label="الكمية"],[data-label="سعر الوحدة"]){grid-row-end:2}
+ .salePOS .billTable .line td[data-label="الصلاحية"]{grid-area:2/3/3/5;padding-top:0;gap:4px}
+ .billTable td[data-label="الصلاحية"]::before{content:"الصلاحية";font-size:10px;color:var(--muted)}
+ .salePOS .billTable .line .lineRemove{grid-area:1/5/3/6}
+ .salePOS .billTable .line.danger td{grid-column:1/-1}
+ .billTable .itemName{min-height:30px;gap:2px}
+ .billTable .itemName strong{margin:0}
+ .billTable .stockName::after{display:none}
+ .billTable .stockName::before{content:"● ";font-size:10px}
+ .salePOS .billTable .line .lineUnit,.salePOS .billTable .line input[type=date]{font-size:11px;height:29px;padding:0 2px}
+ .salePOS .billTable .line input[type=date]{flex:1;width:0}
+ .salePOS .billTable .line input[type=number]{appearance:textfield;font-size:13px;padding:0;border-radius:5px}
+ .billTable input::-webkit-inner-spin-button{appearance:none}
+ .billTable .stepper{min-width:0;width:100%}
+ .salePOS .billTable .stepper .ib{width:20px}
+ .salePOS .billTable .line .equivalent{font-size:10px}
+ .salePOS .billTable .line .lineName .pill{align-self:start}
+}
+@media(max-width:420px){
+ .salePOS .billTable .stepper .ib{display:none}
+ .salePOS .billTable .line input[type=date]{font-size:10px}
+ .billTable td[data-label="الصلاحية"]::before{content:"صلاحية"}
  .salePOS .checkout{padding:10px}
 }

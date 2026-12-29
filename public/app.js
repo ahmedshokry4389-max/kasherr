@@ -568,11 +568,11 @@ function basketLine(l,i){
  const selector=p.packSize||pack?`<select class="lineUnit" data-unit="${i}" aria-label="وحدة ${esc(l.name)}">${options([['single',single],['carton','كرتونة × '+(l.packSize||p.packSize)]],pack?'carton':'single')}</select>`:pill(esc(single))
  const step=!isSale()||pack||!fractional(l.unit)?1:'.001'
  const equivalent=pack||!isSale()&&unitName(p.unit)!=='قطعة'
- return `<tr class="line"><td><button class="itemName" data-a="replace" data-id="${i}" title="تغيير الصنف"><strong>${stockName(p,l.name)}</strong>${icon('chevron-down',15)}</button>${equivalent?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}${isSale()?saleWarning(p,l):''}</td><td data-label="الوحدة">${selector}</td>
+ return `<tr class="line"><td class="lineNo">${i+1}</td><td class="lineName"><button class="itemName" data-a="replace" data-id="${i}" title="تغيير الصنف"><strong>${stockName(p,l.name)}</strong>${icon('chevron-down',15)}</button>${equivalent?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}${isSale()?saleWarning(p,l):''}</td><td data-label="الوحدة">${selector}</td>
   <td data-label="الكمية"><div class="stepper">${ib('inc','plus','زيادة',i)}<input aria-label="الكمية" type="number" min="${step}" step="${step}" data-qty="${i}" value="${qty(l.qty)}">${ib('dec','minus','تقليل',i)}</div></td>
   <td data-label="سعر الوحدة"><input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"></td>
   ${isSale()?'':`<td data-label="الصلاحية"><input aria-label="انتهاء صلاحية ${esc(l.name)}" type="date" data-expiry="${i}" value="${esc(l.expiry)}"></td>`}
-  <td data-label="الإجمالي"><b>${money(lineTotal(l.price,l.qty))}</b></td><td>${ib('remove','trash-2','حذف',i)}</td></tr>`
+  <td class="lineRemove">${ib('remove','trash-2','حذف',i)}</td></tr>`
 }
 function saleWarning(p,l){
  const date=p.lots[0]?.expiry
@@ -625,14 +625,14 @@ function basket(){
  return `<div class="billHead"><h2>${icon('receipt-text',20)} ${isSale()?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${isSale()?priceTabs:''}<div class="billCommands">${btn('newInvoice','إنشاء فاتورة','plus','btn primary')}</div></div>
  <div class="billParty"><select id="partySelect" aria-label="${party}" ${onAccount()?'required':''}>${options(choices,parties[view])}</select>
  ${has(isSale()?'customers':'suppliers')?ib('party','plus',isSale()?'إضافة عميل':'إضافة مورد'):''}${items.length?btn('hold','تعليق','clock','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
- <div class="lines"><table class="billTable">
- <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر الوحدة</th>${isSale()?'':'<th>الصلاحية</th>'}<th>الإجمالي</th><th aria-label="حذف"></th></tr></thead>
- <tbody><tr class="entryRow"><td><div class="itemSearch">
+ <div class="entryRow"><div class="itemSearch">
  <div class="finder">${icon('search',18)}<input id="query" aria-label="اختيار الصنف" aria-expanded="false" aria-controls="results" autocomplete="off" placeholder="اختر صنف أو ابحث بالباركود"></div>
- <div id="results" hidden></div></div></td>
- <td colspan="${isSale()?5:6}"><div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}
- <button class="link" data-a="cancelReplace" hidden>إلغاء التغيير</button></div></td></tr>
- ${items.map(basketLine).join('')}</tbody></table></div>
+ <div id="results" hidden></div></div>
+<div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}
+ <button class="link" data-a="cancelReplace" hidden>إلغاء التغيير</button></div></div>
+ <div class="lines"><table class="billTable">
+ <thead><tr><th scope="col">م</th><th scope="col">الصنف</th><th scope="col">الوحدة</th><th scope="col">الكمية</th><th scope="col">سعر الوحدة</th>${isSale()?'':'<th scope="col">الصلاحية</th>'}<th scope="col" aria-label="حذف"></th></tr></thead>
+ <tbody>${items.map(basketLine).join('')}</tbody></table></div>
  <div class="checkout"><div class="billSubtotal"><span>إجمالي الأصناف</span><strong id="itemsTotal">${cash(gross)}</strong>
  ${canDiscount()||discountInput()?`<label>خصم<select id="discountType" aria-label="نوع الخصم">${options([['amount','جنيه'],['percent','٪']],percentMode()?'percent':'amount')}</select>
  <input aria-label="${percentMode()?'نسبة خصم الفاتورة':'خصم الفاتورة بالجنيه'}" id="saleDiscount" type="number" min="0" step=".01" max="${percentMode()?100:gross/100}" value="${discountInput()/100}" ${items.length?'':'disabled'}></label>`:''}</div>
@@ -1507,7 +1507,6 @@ document.addEventListener('change',async e=>{
    const equivalent=el.closest('.line').querySelector('.equivalent')
    if(equivalent)equivalent.textContent='يعادل '+quantityText(qty(stockQty(l)),l.baseUnit||l.unit)
    el.value=el.dataset.price?l.price/100:qty(l.qty)
-   el.closest('.line').querySelector('b').innerHTML=money(lineTotal(l.price,l.qty))
    updateInvoiceTotals()
    saveDesk()
   }

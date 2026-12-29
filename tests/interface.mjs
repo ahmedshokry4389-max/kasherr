@@ -101,7 +101,7 @@ try{
     await page.click('dialog form button.primary')
     await page.fill('[data-price="0"]','900')
     await page.press('[data-price="0"]','Tab')
-    assert.equal(await page.innerText('.line td b'),'2,700.00')
+    assert.equal(await page.innerText('#netTotal bdi'),'2,700.00')
     await page.click('#query')
     await page.fill('#query','بسمتي')
     await page.click('.pick')
@@ -126,6 +126,14 @@ try{
      await page.fill('#query',code);await page.press('#query','Enter')
     }
     await page.waitForSelector('#toast.show',{state:'detached'})
+   }
+   if(['sale','buy'].includes(id)){
+    assert.equal(await page.locator('.billTable [data-label="الإجمالي"]').count(),0)
+    assert.equal(await page.locator('.billTable .line').evaluateAll(rows=>rows.every((r,i)=>{
+     const cells=[r.querySelector('.itemName'),r.querySelector('[data-qty]'),r.querySelector('[data-price]')]
+     const rects=cells.map(n=>n.getBoundingClientRect())
+     return r.cells[0].textContent===String(i+1)&&Math.max(...rects.map(b=>b.top))<Math.min(...rects.map(b=>b.bottom))
+    })),true)
    }
    await checkWidth(width+' '+id)
    if(width===1366||width===360)await capture(id+'-'+width,id==='home'&&width===360)
