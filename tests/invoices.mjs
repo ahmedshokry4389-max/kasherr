@@ -330,11 +330,26 @@ try{
  await click('.supplierBreakdown summary')
  assert.deepEqual(await page.locator('.supplierBreakdown dd bdi').allTextContents(),['100.00','50.00','30.00','40.00','30.00','20.00'])
  await click('.supplierBreakdown summary')
- await page.evaluate(()=>window.addEventListener('beforeprint',()=>{window.printedDetails=document.querySelector('.supplierBreakdown')?.open}))
+ await page.evaluate(()=>window.addEventListener('beforeprint',()=>{
+  const read=selector=>Array.from(document.querySelectorAll('.customerLedger '+selector),el=>el.textContent)
+  window.printedDetails={
+   title:document.querySelector('.statementHead h1')?.textContent,
+   headers:read('thead th'),values:read('tbody td[data-title]'),totals:read('tfoot td'),
+   extra:!!document.querySelector('.supplierBreakdown,.customerHistory .sub,.historyRows .pill')
+  }
+ },{once:true}))
  assert.deepEqual(await page.locator('.historyRows td:nth-child(6) bdi').allTextContents(),['0.00','30.00','60.00'])
  assert.equal(await page.locator('main [data-a=pay]').count(),0)
  assert.equal(await pdf('supplier-statement',{format:'A4'}),1)
- assert.equal(await page.evaluate(()=>window.printedDetails),true)
+ const printed=await page.evaluate(()=>window.printedDetails)
+ assert.match(printed.title,/كشف حساب المورد .*النيل/)
+ assert.equal(printed.extra,false)
+ assert.deepEqual(printed.headers,['التاريخ','البيان','مدين','دائن','الرصيد'])
+ assert.deepEqual(printed.values,['40.00','100.00','60.00','30.00','—','30.00','-20.00','-50.00','0.00'])
+ assert.deepEqual(printed.totals,['50.00','50.00','0.00'])
+ const downloaded=page.waitForEvent('download')
+ await button('pdf')
+ await (await downloaded).saveAs(join(output,'supplier-export.pdf'))
  await button('historyBack')
  assert.equal(await page.inputValue('#query'),'النيل')
  assert.deepEqual(await listAmounts(),['50.00','50.00','0.00'])

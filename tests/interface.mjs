@@ -409,6 +409,9 @@ try{
  await nav('suppliers')
  await page.locator('[data-a=statement]').first().click()
  await capture('night-history')
+ await page.click('[data-a=sharePdf]')
+ await checkShare(/كشف حساب المورد.*[.]pdf$/)
+ await checkWhatsApp('[data-a=whatsapp]',/كشف حساب المورد.*[.]pdf$/)
  const download=page.waitForEvent('download',{timeout:8000})
  await page.click('[data-a=pdf]')
  const file=await download
