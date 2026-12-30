@@ -196,6 +196,14 @@ select{cursor:pointer}
 .historyRows td:first-child small,.historyRows td:nth-child(4) small:last-child,.historyRows .panelHead>span{color:var(--muted)}
 .historyRows td .link{margin-top:3px}
 .historyRows td .link bdi{direction:ltr}
+.statementHead,.statementHead strong{display:flex;align-items:center;gap:14px}
+.statementHead{justify-content:space-between;margin-bottom:16px}
+.statementHead h1,.statementHead strong{min-width:0;overflow-wrap:anywhere}
+.statementHead strong{font-size:18px}
+.statementHead .shopMark{width:48px;height:48px;object-fit:contain;flex:none}
+.statementHead+.tools{margin-bottom:14px}
+.customerLedger tfoot :is(th,td){background:var(--tone-soft);color:var(--tone-ink);font-weight:800}
+.customerLedger td bdi{font-variant-numeric:tabular-nums}
 .customerHistory .heading h1{overflow-wrap:anywhere}
 .customerHistory .dates label{white-space:nowrap}
 .customerHistory .dates input{width:148px}
@@ -259,6 +267,14 @@ select{cursor:pointer}
  .historyRows tr,.historyTotals{break-inside:avoid}
  .historyRows th,.historyRows td{padding:6px;font-size:10px}
  .historyTotals strong{font-size:14px}
+ .statementHead{border-top:3px solid #126e65;padding-top:10px}
+ .statementHead h1{font-size:19px}
+ .customerLedger .panelHead{padding:6px 0}
+ .customerLedger tfoot{display:table-row-group}
+ .customerLedger tbody tr:last-child{break-after:avoid}
+ .customerLedger table :is(th,td){border:1px solid #9cabb7;padding:4px 8px;font-size:11px}
+ .customerLedger td .link{margin:0;color:inherit;font-size:10px}
+ .customerLedger tfoot :is(th,td){border-top:2px solid #126e65;font-size:12px}
 }
 .pos{display:grid;grid-template-columns:1.45fr minmax(350px,1fr);gap:20px;align-items:start}
 .pos>div{min-width:0}
@@ -1272,7 +1288,17 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  :is(main .scroll:not(.staffList .scroll),.customerList,.supplierList,.historyRows) table tbody tr td{
   padding:8px;align-content:center;border:var(--grid-rule);border-width:1px
  }
- .historyRows td:last-child:nth-child(odd){grid-column:1/-1}
+ .historyRows:not(.customerLedger) td:last-child:nth-child(odd){grid-column:1/-1}
+ .statementHead h1{font-size:19px}
+ .statementHead strong{font-size:14px;gap:6px;flex:0 0 32%}
+ .statementHead .shopMark{width:34px;height:34px}
+ .customerLedger table :is(tbody,tfoot) tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;padding:0;border:0}
+ .customerLedger table tbody tr td:nth-child(-n+2){grid-column:span 3}
+ .customerLedger table :is(tbody,tfoot) tr td[data-title]{grid-column:span 2;text-align:center;white-space:normal;overflow-wrap:anywhere;padding:7px 3px;font-size:12px}
+ .customerLedger table :is(tbody,tfoot) tr td[data-title]::before{display:block;content:attr(data-title);font-size:11px;color:var(--muted)}
+ .customerLedger tfoot{display:block}
+ .customerLedger tfoot tr th{grid-column:1/-1;text-align:center;padding:6px}
+ .customerLedger table tfoot tr :is(th,td){border-width:1px}
 }
 @media screen and (max-width:650px){
  .staffList table tbody tr{border:0;border-bottom:var(--grid-rule)}

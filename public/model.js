@@ -861,7 +861,7 @@ export function partyStatement(journal,person,from='',to=''){
     if(from&&row.date<from){opening=balance;continue}
     netTotal+=value
     netCash+=paid
-    entries.push({row,change,balance})
+    entries.push({row,value,paid,change,balance})
   }
   return {opening,balance,netTotal,netCash,entries:entries.reverse()}
 }

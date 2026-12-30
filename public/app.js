@@ -659,23 +659,55 @@ function supplierBreakdown(entries){
  const open=printingReport||$('.supplierBreakdown')?.open
  return `<details class="card supplierBreakdown" ${open?'open':''}><summary>تفاصيل حساب المورد</summary><dl>${figures.map(([label,n])=>`<div><dt>${label}</dt><dd>${cash(n)}</dd></div>`).join('')}</dl></details>`
 }
+const customerColumns=['التاريخ','البيان','مدين','دائن','الرصيد']
+const customerTitle=p=>'كشف حساب العميل '+p.name
+function customerDetails({row:r,value,paid,balance}){
+ return [r.date+'\n'+time(r.time),labelOf(r)+'\n#'+short(r.id),value?money(value):'—',paid?money(paid):'—',dueText(balance)]
+}
+function customerTotals({netTotal,netCash,balance}){
+ return ['الإجمالي','',money(netTotal),money(netCash),dueText(balance)]
+}
+function customerRows(statement,period){
+ const entries=statement.entries.reverse()
+ const size=50,pages=Math.ceil(entries.length/size)
+ const page=historyView.page=Math.max(0,Math.min(historyView.page,pages-1))
+ const visible=printingReport?entries:entries.slice(page*size,(page+1)*size)
+ const amount=v=>'<bdi>'+esc(v)+'</bdi>'
+ const rows=visible.map(entry=>{
+  const [date,description,...values]=customerDetails(entry)
+  const [day,hour]=date.split('\n'),[label,ref]=description.split('\n')
+  return `<tr><td><bdi>${esc(day)}</bdi><small>${esc(hour)}</small></td>
+   <td>${esc(label)}${btn('receipt',amount(ref),'','link',entry.row.id)}</td>
+   ${values.map((v,i)=>'<td data-title="'+customerColumns[i+2]+'">'+amount(v)+'</td>').join('')}</tr>`
+ }).join('')
+ const [total,,...amounts]=customerTotals(statement)
+ const paging=printingReport||pages<2?'':`<div class="tools pad">${page?btn('historyPage','الأقدم','','btn ghost',page-1):''} صفحة ${page+1} من ${pages} ${page+1<pages?btn('historyPage','الأحدث','','btn ghost',page+1):''}</div>`
+ return `<div class="card historyRows customerLedger">
+  <div class="panelHead"><span>${esc(period)}</span><span>المبالغ بالجنيه المصري</span></div>
+  <div class="scroll"><table><thead><tr>${customerColumns.map(h=>'<th scope="col">'+h+'</th>').join('')}</tr></thead>
+  <tbody>${rows}</tbody><tfoot><tr><th colspan="2" scope="row">${total}</th>
+  ${amounts.map((v,i)=>'<td data-title="'+customerColumns[i+2]+'">'+amount(v)+'</td>').join('')}</tr></tfoot></table></div>
+  ${rows?'':empty('لا توجد تعاملات في الفترة المحددة')}${paging}</div>`
+}
 function historyResults(person){
  const {from,to}=historyView
  if(from&&to&&from>to)return '<p class="pad error" role="alert">تاريخ البداية بعد تاريخ النهاية. راجع الفترة.</p>'
  const supplier=person.kind==='supplier'
- const {entries,netTotal,netCash,balance}=partyStatement(m.journal,person,from,to)
+ const statement=partyStatement(m.journal,person,from,to)
+ const period=from||to?[from?'من '+from:'',to?'حتى '+to:''].filter(Boolean).join(' '):'كل التواريخ'
+ if(!supplier)return customerRows(statement,period)
+ const {entries,netTotal,netCash,balance}=statement
  const size=50,pages=Math.ceil(entries.length/size)
  const page=Math.max(0,Math.min(historyView.page,pages-1))
  historyView.page=page
  const visible=printingReport?entries:entries.slice(page*size,(page+1)*size)
- const totals=[[supplier?'صافي المشتريات':'صافي المبيعات',cash(netTotal)],[supplier?'صافي المدفوعات':'صافي المقبوض',cash(netCash)],[supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',debtLabel(balance)]]
+ const totals=[['صافي المشتريات',cash(netTotal)],['صافي المدفوعات',cash(netCash)],['الباقي للمورد آخر المدة',debtLabel(balance)]]
  const summary='<div class="historyTotals">'+totals.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('')+'</div>'
- const period=from||to?[from?'من '+from:'',to?'حتى '+to:''].filter(Boolean).join(' '):'كل التواريخ'
  const headings=['التاريخ والوقت','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد بعدها','الموظف']
  const rows=visible.map(({row:r,change,balance})=>{
-   const name=r.correction||r.voided?labelOf(r):r.type==='payment'?(supplier?'سداد للمورد':'سداد'):r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
+   const name=r.correction||r.voided?labelOf(r):r.type==='payment'?'سداد للمورد':r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
    const color=r.type==='payment'?'green':r.type==='refund'?'red':'blue'
-   const direction=supplier?(r.cash<0?'مدفوع':'مسترد'):(r.cash<0?'مردود':'مقبوض')
+   const direction=r.cash<0?'مدفوع':'مسترد'
    return [
     `<bdi>${esc(r.date)}</bdi><small>${time(r.time)}</small>`,
     pill(name,color)+btn('receipt','<bdi>#'+esc(short(r.id))+'</bdi>','','link',r.id),
@@ -685,7 +717,7 @@ function historyResults(person){
    ]
  })
  const paging=printingReport||pages<2?'':`<div class="tools pad">${page?btn('historyPage','الأحدث','','btn ghost',page-1):''} صفحة ${page+1} من ${pages} ${page+1<pages?btn('historyPage','الأقدم','','btn ghost',page+1):''}</div>`
- return summary+(supplier?supplierBreakdown(entries):'')+`<div class="card historyRows"><div class="panelHead"><h2>سجل التعاملات ${pill(entries.length)}</h2><span>${esc(period)}</span></div>
+ return summary+supplierBreakdown(entries)+`<div class="card historyRows"><div class="panelHead"><h2>سجل التعاملات ${pill(entries.length)}</h2><span>${esc(period)}</span></div>
   ${rows.length?table(headings,rows):empty('لا توجد تعاملات في الفترة المحددة')}${paging}</div>`
 }
 function historyPage(person){
@@ -693,7 +725,9 @@ function historyPage(person){
  const actions=btn('historyBack',nav[view][0],nav[view][1],'btn ghost')+exportButtons()+btn('print','طباعة الكشف','printer','btn ghost')+
   (person.balance>0&&has(supplier?'settle':'collect')?btn('pay',supplier?'سداد للمورد':'سداد','banknote','btn primary',person.key):'')
  const sub=[printingReport?esc(m.shop.name):'',person.phone?'<bdi>'+esc(person.phone)+'</bdi>':''].filter(Boolean).join(' · ')
- return `<section class="customerHistory">${heading((supplier?'كشف حساب المورد · ':'كشف حساب · ')+esc(person.name),sub,actions)}
+ const head=supplier?heading('كشف حساب المورد · '+esc(person.name),sub,actions):
+  `<div class="statementHead"><h1>${esc(customerTitle(person))}</h1><strong>${esc(m.shop.name)} ${shopMark(m.shop)}</strong></div><div class="tools">${actions}</div>`
+ return `<section class="customerHistory">${head}
   <div class="tools dates">${field('من تاريخ','historyFrom',historyView.from,'date')}${field('إلى تاريخ','historyTo',historyView.to,'date')}${btn('historyReset','كل التواريخ','','link')}</div>
   <div id="historyResults">${historyResults(person)}</div></section>`
 }
@@ -1433,21 +1467,24 @@ const dueText=n=>n<0?'مقدم '+money(-n):money(n)
 function statementDoc(p){
  const {from,to}=historyView
  if(from&&to&&from>to)throw Error('راجع فترة الكشف')
- const {entries,netTotal,netCash,balance}=partyStatement(m.journal,p,from,to)
+ const statement=partyStatement(m.journal,p,from,to)
+ const {entries,netTotal,netCash,balance}=statement
  const supplier=p.kind==='supplier'
+ const period=[from&&'من '+from,to&&'حتى '+to].filter(Boolean).join(' ')||'كل التواريخ'
+ if(!supplier)return {title:customerTitle(p),meta:period,headers:customerColumns,widths:[19,27,18,18,18],
+  rows:entries.reverse().map(customerDetails),ledgerTotal:customerTotals(statement)}
  const rows=entries.map(({row:r,change,balance})=>{
   const label=r.correction||r.voided?labelOf(r):r.type==='payment'?'سداد':r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
   const paid=Math.abs(r.cash+(r.card||0))
   return [r.date+'\n'+time(r.time),label+'\n#'+short(r.id),money(r.sum),paid?money(paid)+'\n'+(r.type==='refund'?'رد ':'')+(r.card?'بطاقة':'نقدي'):'—',money(change),dueText(balance),r.operator||'—']
  })
- const period=[from&&'من '+from,to&&'حتى '+to].filter(Boolean).join(' ')||'كل التواريخ'
  const sums=type=>entries.filter(e=>e.row.type===type).reduce((n,e)=>n+e.row.sum,0)
- return {title:'كشف حساب '+(supplier?'المورد':'العميل')+' · '+p.name,
+ return {title:'كشف حساب المورد · '+p.name,
   meta:[period,p.phone,entries.length+' حركة'].filter(Boolean).join('   ·   '),
   headers:['التاريخ','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد','الموظف'],widths:[15,21,12,12,12,14,14],rows,
-  totals:[['إجمالي الفواتير',money(sums(supplier?'buy':'sale'))],['المرتجعات',money(sums('refund'))],['دفعات السداد',money(sums('payment'))],
-   [supplier?'صافي المشتريات':'صافي المبيعات',money(netTotal)],[supplier?'صافي المدفوعات':'صافي المقبوض',money(netCash)],
-   [supplier?'الباقي للمورد آخر المدة':'رصيد آخر المدة',dueText(balance)]]}
+  totals:[['إجمالي الفواتير',money(sums('buy'))],['المرتجعات',money(sums('refund'))],['دفعات السداد',money(sums('payment'))],
+   ['صافي المشتريات',money(netTotal)],['صافي المدفوعات',money(netCash)],
+   ['الباقي للمورد آخر المدة',dueText(balance)]]}
 }
 function exportDoc(id){
  if(!locked()&&admin()&&/^daily-\d{4}-\d{2}-\d{2}$/.test(id))return managerDoc(id.slice(6))

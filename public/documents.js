@@ -19,20 +19,21 @@ export function documentPdf(doc){
  }
  const widths=doc.widths.map(w=>Math.round(1120*w/100))
  let y=0
- function row(cells,head=false,index=0){
-  const height=head?62:76
-  block(60,y,1120,height,head?'#204668':index%2?'#eff5fa':'#f9fbfd')
+ function row(cells,head=false,index=0,total=false){
+  const height=head||total?62:76
+  block(60,y,1120,height,total?'#126e65':head?'#204668':index%2?'#eff5fa':'#f9fbfd')
   let x=1180
   cells.forEach((v,i)=>{
    const width=widths[i]
-   font(head?22:21,head?800:600)
+   font(head||total?22:21,head||total?800:600)
    const lines=String(v).split('\n')
-   if(!head&&lines.length===1&&ctx.measureText(lines[0]).width>width-16){
+   if(!head&&!total&&lines.length===1&&ctx.measureText(lines[0]).width>width-16){
     const words=lines[0].split(' ')
     if(words.length>1)lines.splice(0,1,words.slice(0,Math.ceil(words.length/2)).join(' '),words.slice(Math.ceil(words.length/2)).join(' '))
    }
-   lines.forEach((line,j)=>label(line,x-10,y+(lines.length>1?29+j*32:height/2+8),width-20,head?'#fff':'#203950'))
+   lines.forEach((line,j)=>label(line,x-10,y+(lines.length>1?29+j*32:height/2+8),width-20,head||total?'#fff':'#203950'))
    x-=width
+   if(doc.ledgerTotal&&i<cells.length-1&&!(total&&i===0))block(x,y,2,height,head||total?'#ffffff44':'#d2e0ea')
   })
   y+=height
  }
@@ -41,9 +42,16 @@ export function documentPdf(doc){
   block(60,56,1120,6,'#128676')
   font(34,800)
   const logo=doc.logo?.complete&&doc.logo.naturalWidth
-  if(logo)ctx.drawImage(doc.logo,1108,76,68,68)
-  label(doc.shop,logo?1090:1180,124,logo?412:502)
-  label(doc.title,633,124,573,'#107366')
+  if(doc.ledgerTotal){
+   label(doc.title,1180,124,695,'#107366')
+   if(logo)ctx.drawImage(doc.logo,60,76,68,68)
+   const start=logo?146:60
+   label(doc.shop,start+Math.min(310,ctx.measureText(doc.shop).width),124,310)
+  }else{
+   if(logo)ctx.drawImage(doc.logo,1108,76,68,68)
+   label(doc.shop,logo?1090:1180,124,logo?412:502)
+   label(doc.title,633,124,573,'#107366')
+  }
   font(23)
   label(doc.meta,1180,178,1120)
   y=211
@@ -57,12 +65,14 @@ export function documentPdf(doc){
  }
  start()
  doc.rows.forEach((r,i)=>{
-  if(y+76>1620){finish();start()}
+  const reserve=doc.ledgerTotal&&i===doc.rows.length-1?62:0
+  if(y+76+reserve>1632){finish();start()}
   row(r,false,i)
  })
- if(y+doc.totals.length*58+24>1620){finish();start()}
+ if(doc.ledgerTotal)row(doc.ledgerTotal,false,0,true)
+ else if(y+doc.totals.length*58+24>1620){finish();start()}
  y+=24
- doc.totals.forEach(([k,v],i)=>{
+ doc.totals?.forEach(([k,v],i)=>{
   const last=i===doc.totals.length-1
   block(60,y,1120,58,last?'#126e65':'#edf4f7')
   font(24,800)
