@@ -17,6 +17,14 @@ export function documentPdf(doc){
   ctx.fillStyle=fill
   ctx.fillRect(x,y,w,h)
  }
+ const grid='#677f94',frame='#405d75'
+ // Draw shared edges once, at whole pixels, so adjacent rows don't double the rule.
+ function borders(top,height,first){
+  if(first)block(60,top,1120,4,frame)
+  block(60,top,4,height,frame)
+  block(1176,top,4,height,frame)
+  block(60,top+height-3,1120,3,grid)
+ }
  const widths=doc.widths.map(w=>Math.round(1120*w/100))
  let y=0
  function row(cells,head=false,index=0,total=false){
@@ -33,8 +41,9 @@ export function documentPdf(doc){
    }
    lines.forEach((line,j)=>label(line,x-10,y+(lines.length>1?29+j*32:height/2+8),width-20,head||total?'#fff':'#203950'))
    x-=width
-   if(doc.ledgerTotal&&i<cells.length-1&&!(total&&i===0))block(x,y,2,height,head||total?'#ffffff44':'#d2e0ea')
+   if(i<cells.length-1&&!(total&&i===0))block(x-1,y,3,height,head||total?'#adc3d3':grid)
   })
+  borders(y,height,head)
   y+=height
  }
  function start(){
@@ -78,6 +87,8 @@ export function documentPdf(doc){
   font(24,800)
   label(k,1160,y+38,680,last?'white':'#203950')
   label(v,470,y+38,380,last?'white':'#203950')
+  block(488,y,3,58,last?'#adc3d3':grid)
+  borders(y,58,i===0)
   y+=58
  })
  finish()

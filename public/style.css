@@ -272,7 +272,8 @@ select{cursor:pointer}
  .customerLedger .panelHead{padding:6px 0}
  .customerLedger tfoot{display:table-row-group}
  .customerLedger tbody tr:last-child{break-after:avoid}
- .customerLedger table :is(th,td){border:1px solid #9cabb7;padding:4px 8px;font-size:11px}
+ .customerLedger table :is(th,td){border:1.5pt solid #536c80;padding:4px 8px;font-size:11px}
+ .scroll table tr :is(th,td){border:1.5pt solid #536c80}
  .customerLedger td .link{margin:0;color:inherit;font-size:10px}
  .customerLedger tfoot :is(th,td){border-top:2px solid #126e65;font-size:12px}
 }
@@ -548,8 +549,8 @@ dialog .total{margin:16px 0;border-radius:12px}
  #invoicePrint .invoiceHead{padding-inline:0;border-color:black;font-size:18pt;break-after:avoid}
  #invoicePrint .invoiceMeta{font-size:10pt;break-inside:avoid;break-after:avoid}
  #invoicePrint .invoiceItems{font-size:10.5pt}
- #invoicePrint .invoiceItems :is(th,td){border:1px solid #888;padding-block:8px}
- #invoicePrint .invoiceItems th{border-block:1.5px solid black}
+ #invoicePrint .invoiceItems :is(th,td){border:1.5pt solid #536c80;padding-block:8px}
+ #invoicePrint .invoiceItems th{border-block:1.5pt solid #30495e}
  #invoicePrint tr{break-inside:avoid}
  #invoicePrint tbody tr:last-child{break-after:avoid}
  #invoicePrint .invoiceTotal{border-block:2px solid black;border-radius:0}
