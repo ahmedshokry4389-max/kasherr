@@ -967,7 +967,9 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .sampleNav{background:linear-gradient(168deg,var(--sidebar),color-mix(in srgb,var(--sidebar),#07131f 37%))}
 .sampleNav span{color:var(--tone-ink);background:var(--tone-soft);border:0}
 @media screen{
- :root[data-themed]{--bg:color-mix(in srgb,var(--primary) 3%,#f9fafb)}
+ :root:not([data-night]){background-color:#d5d5d5}
+ :root[data-themed]:not([data-night]){background-color:color-mix(in srgb,var(--primary) 3%,#d5d5d5)}
+ :root:not([data-night]) .heading .sub{color:#415569}
 }
 @media(max-width:550px){
  .appearanceCard{padding:14px;gap:10px;flex-wrap:wrap}

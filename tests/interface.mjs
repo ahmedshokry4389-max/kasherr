@@ -40,6 +40,8 @@ async function checkTheme(pageId,night){
  const issues=await page.evaluate(({night,pageId})=>{
   const failures=[]
   if(document.documentElement.hasAttribute('data-night')!==night)failures.push('theme')
+  const background=getComputedStyle(document.documentElement).backgroundColor
+  if(background!==(night?'rgb(16, 25, 37)':'rgb(213, 213, 213)'))failures.push(background)
   const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
   const luminance=color=>{
    ctx.fillStyle=color
@@ -280,6 +282,12 @@ try{
  assert.deepEqual(await page.evaluate(()=>['.scanBtn','nav .active svg'].map(s=>getComputedStyle(document.querySelector(s)).color)),['rgb(8, 124, 98)','rgb(8, 124, 98)'])
  await capture('green-stock')
  await nav('home');await capture('green-home')
+ assert.deepEqual(await page.evaluate(()=>{
+  const ctx=document.createElement('canvas').getContext('2d')
+  ctx.fillStyle=getComputedStyle(document.documentElement).backgroundColor
+  ctx.fillRect(0,0,1,1)
+  return [...ctx.getImageData(0,0,1,1).data]
+ }),[207,210,210,255])
  await page.evaluate(async()=>{
   const db=await import('/storage.js')
   const {stamp}=await import('/model.js')
