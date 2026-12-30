@@ -1148,7 +1148,14 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .salePOS .billTable :is(th,td){border:1px solid var(--field);padding:10px 8px;font-size:14px}
 .salePOS .billTable th{position:static;width:auto;background:var(--tone-soft-hover)}
 .entryRow{display:flex;align-items:center;gap:12px;padding:0 16px 12px}
-.entryRow .itemSearch{flex:1;min-width:0}
+.salePOS .billTable .itemEntry[hidden],.appendLine[hidden]{display:none}
+.appendLine{margin:10px 12px;min-height:36px;color:var(--tone-ink);border-color:var(--tone-line);background:var(--tone-soft)}
+.entryCell{cursor:text}
+.billTable .itemSearch{width:100%;min-width:0}
+.billTable .itemSearch .finder{cursor:text;height:38px}
+.salePOS .billTable .itemSearch #query{width:0;min-width:0;direction:rtl;flex:1;padding:0}
+.itemSearch #results.above{top:auto;bottom:calc(100% + 4px)}
+.billTable .itemSearch .pick strong{margin:0}
 .salePOS .billTable th:first-child{width:40px}
 .salePOS .billTable th:nth-child(3){width:16%}
 .salePOS .billTable th:nth-child(4){width:17%}
@@ -1204,7 +1211,6 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  .entryTools{gap:5px;justify-content:space-between}
  .entryTools .scanBtn{font-size:12px;padding:0 7px}
  .entryRow{padding:0 9px 9px;flex-wrap:wrap;gap:7px}
- .entryRow .itemSearch{flex-basis:100%}
  .entryTools{width:100%}
  .salePOS .billTable :is(th,td){font-size:13px;padding:5px 3px}
  .salePOS .billTable th:first-child{width:28px}
@@ -1213,6 +1219,11 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 }
 @media(max-width:680px){
  .salePOS .billTable,.salePOS .billTable :is(thead,tbody){display:block}
+ .salePOS .billTable .itemEntry td.entryUnit{display:none}
+ .billTable .itemSearch #results{width:min(465px,calc(100vw - 62px));right:-16px}
+ .billTable .itemSearch .finder{gap:2px;padding:0 4px}
+ .salePOS .billTable .itemSearch #query{font-size:12px}
+ .billTable [data-a=cancelReplace]{width:25px}
  .salePOS .billTable tr{display:grid;grid-template-columns:24px minmax(0,1fr) 23% 22% 32px;align-items:stretch;border-top:1px solid var(--field);padding:0}
  .salePOS .billTable tr :is(th,td):nth-child(n){width:auto;min-width:0;padding:4px 3px;font-size:12px;border-width:0 0 0 1px;display:flex;justify-content:center;align-items:center}
  .salePOS .billTable thead th:nth-child(3){display:none!important}

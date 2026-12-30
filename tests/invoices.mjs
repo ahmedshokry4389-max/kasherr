@@ -21,7 +21,7 @@ page.on('pageerror',e=>errors.push(e))
 const click=s=>page.locator(s).first().click()
 const button=a=>click('[data-a="'+a+'"]')
 const nav=id=>click('nav [data-id="'+id+'"]')
-const scan=async code=>{await page.fill('#query',code);await page.press('#query','Enter')}
+const scan=async code=>{if(await page.isVisible('[data-a=appendLine]'))await page.click('[data-a=appendLine]');await page.fill('#query',code);await page.press('#query','Enter')}
 const submit=()=>click('#modal form button:not([type=button])')
 const paid=async amount=>{
  await button('checkout')

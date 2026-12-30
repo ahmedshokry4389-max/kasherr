@@ -203,7 +203,11 @@ try{
    }
    if(width===1366&&['sale','buy','stock','counts'].includes(id)){
     const invoice=id==='sale'||id==='buy'
-    if(invoice)await page.click('#query')
+    if(invoice){
+     assert.ok(await page.isVisible('.billTable .itemEntry #query'))
+     assert.ok(await page.isHidden('[data-a=appendLine]'))
+     await page.click('#query')
+    }
     const names=page.locator('#results .stockName')
     await checkStockText('#results .stockName')
     assert.equal(await names.first().getAttribute('data-status'),'متوفر')
@@ -226,6 +230,10 @@ try{
     await page.fill('[data-price="0"]','900')
     await page.press('[data-price="0"]','Tab')
     assert.equal(await page.innerText('#netTotal bdi'),'2,700.00')
+    assert.ok(await page.isHidden('#query'))
+    await page.click('[data-a=appendLine]')
+    assert.ok(await page.isHidden('#results'))
+    assert.equal(await page.inputValue('#query'),'')
     await page.click('#query')
     await page.fill('#query','بسمتي')
     await page.click('.pick')
@@ -247,11 +255,23 @@ try{
     assert.equal(await page.locator('.billTable .line').count(),0)
     assert.match(await page.innerText('[data-a=held]'),/1/)
     for(const code of ['6200101','6200102','6200103']){
+     if(await page.isVisible('[data-a=appendLine]'))await page.click('[data-a=appendLine]')
      await page.fill('#query',code);await page.press('#query','Enter')
     }
     await page.waitForSelector('#toast.show',{state:'detached'})
    }
    if(['sale','buy'].includes(id)){
+    if(width===360){
+     const sum=await page.innerText('#netTotal')
+     await page.click('[data-a=appendLine]')
+     await page.click('.entryCell .finder svg')
+     await page.waitForSelector('#results .pick')
+     const box=await page.locator('#results').boundingBox()
+     assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=height)
+     await capture(id+'-chooser-mobile')
+     await page.click('[data-a=cancelReplace]')
+     assert.equal(await page.innerText('#netTotal'),sum)
+    }
     assert.equal(await page.locator('.billTable [data-label="الإجمالي"]').count(),0)
     assert.equal(await page.locator('.billTable th:first-child').first().evaluate(el=>getComputedStyle(el).borderInlineEndWidth),'2px')
     assert.equal(await page.locator('.billTable .line').evaluateAll(rows=>rows.every((r,i)=>{
@@ -297,7 +317,7 @@ try{
  await nav('sale')
  page.once('dialog',d=>d.accept())
  await page.click('[data-a=newInvoice]')
- const scan=async code=>{await page.fill('#query',code);await page.press('#query','Enter')}
+ const scan=async code=>{if(await page.isVisible('[data-a=appendLine]'))await page.click('[data-a=appendLine]');await page.fill('#query',code);await page.press('#query','Enter')}
  await scan('91002')
  await page.fill('[data-qty]','¼');await page.press('[data-qty]','Enter')
  assert.match(await page.innerText('#toast'),/1\.5/)
@@ -335,6 +355,7 @@ try{
  assert.ok(await page.locator('html[data-night]').count())
  await nav('sale')
  assert.equal(await page.inputValue('[data-qty="1"]'),'½')
+ await page.click('[data-a=appendLine]')
  await page.fill('#query','لبن')
  await capture('night-search')
  await page.click('.billHead h2')

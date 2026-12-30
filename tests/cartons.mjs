@@ -21,7 +21,7 @@ const nav=k=>click('nav [data-id="'+k+'"]')
 const button=k=>click('[data-a="'+k+'"]')
 const submit=()=>click('dialog form button:not([type=button])')
 const done=()=>p.waitForSelector('dialog',{state:'hidden'})
-const scan=async code=>{await p.fill('#query',code);await p.press('#query','Enter')}
+const scan=async code=>{if(await p.isVisible('[data-a=appendLine]'))await click('[data-a=appendLine]');await p.fill('#query',code);await p.press('#query','Enter')}
 async function checkout(){
  await button('checkout')
  await submit()

@@ -957,6 +957,22 @@ function updateInvoiceTotals(){
  $('#saleIssue').textContent=problem
  for(const el of document.querySelectorAll('#basket [data-a=checkout]'))el.disabled=!!problem||!cart().length||!cart().every(availableLine)
 }
+function itemEntry(index){
+ return `<tr class="itemEntry" ${index?'hidden':''}>
+  <td class="lineNo">${index+1}</td>
+  <td class="entryCell"><div class="itemSearch">
+   <label class="finder"><input id="query" aria-label="اختيار الصنف" aria-expanded="false" aria-controls="results" autocomplete="off" placeholder="اختر الصنف">${icon('chevron-down',16)}</label>
+   <div id="results" hidden></div>
+  </div></td>
+  <td class="entryUnit"></td><td></td><td></td>
+  <td>${index?ib('cancelReplace','x','إلغاء الإضافة'):''}</td></tr>`
+}
+function startItem(){
+ const row=$('.itemEntry')
+ row.hidden=false
+ $('[data-a=appendLine]').hidden=true
+ return $('#query')
+}
 function basket(){
  query=''
  const items=cart(),gross=total(items),problem=invoiceProblem(false),disable=problem||!items.length||!items.every(availableLine)
@@ -967,14 +983,11 @@ function basket(){
  return `<div class="billHead"><h2>${icon('receipt-text',20)} ${isSale()?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${isSale()?priceTabs:''}<div class="billCommands">${items.length?'<small class="autoSaved">حفظ تلقائي</small>':''}${btn('newInvoice','إنشاء فاتورة','plus','btn primary')}</div></div>
  <div class="billParty"><select id="partySelect" aria-label="${party}" ${onAccount()?'required':''}>${options(choices,parties[view])}</select>
  ${has(isSale()?'customers':'suppliers')?ib('party','plus',isSale()?'إضافة عميل':'إضافة مورد'):''}${items.length?btn('hold','تعليق','clock','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
- <div class="entryRow"><div class="itemSearch">
- <div class="finder">${icon('search',18)}<input id="query" aria-label="اختيار الصنف" aria-expanded="false" aria-controls="results" autocomplete="off" placeholder="اختر صنف أو ابحث بالباركود"></div>
- <div id="results" hidden></div></div>
-<div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}
- <button class="link" data-a="cancelReplace" hidden>إلغاء التغيير</button></div></div>
+ <div class="entryRow"><div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}</div></div>
  <div class="lines"><table class="billTable">
  <thead><tr><th scope="col">م</th><th scope="col">الصنف</th><th scope="col">الوحدة</th><th scope="col">الكمية</th><th scope="col">سعر الوحدة</th><th scope="col" aria-label="حذف"></th></tr></thead>
- <tbody>${items.map(basketLine).join('')}</tbody></table></div>
+ <tbody>${items.map(basketLine).join('')}${itemEntry(items.length)}</tbody></table>
+ <button type="button" class="btn ghost appendLine" data-a="appendLine" ${items.length?'':'hidden'}>${icon('plus',17)} إضافة</button></div>
  <div class="checkout"><div class="billSubtotal"><span>إجمالي الأصناف</span><strong id="itemsTotal">${cash(gross)}</strong>
  ${canDiscount()||discountInput()?`<label>خصم<select id="discountType" aria-label="نوع الخصم">${options([['amount','جنيه'],['percent','٪']],percentMode()?'percent':'amount')}</select>
  <input aria-label="${percentMode()?'نسبة خصم الفاتورة':'خصم الفاتورة بالجنيه'}" id="saleDiscount" type="number" min="0" step=".01" max="${percentMode()?100:gross/100}" value="${discountInput()/100}" ${items.length?'':'disabled'}></label>`:''}</div>
@@ -990,11 +1003,25 @@ function pos(){
 }
 function showItems(){
  const input=$('#query'),box=$('#results')
+ if(input.closest('[hidden]'))return
  box.hidden=false
  input.setAttribute('aria-expanded','true')
  box.innerHTML=productList()
  box.scrollTop=0
+ positionItems()
 }
+function positionItems(){
+ const box=$('.itemSearch #results')
+ if(!box||box.hidden)return
+ const bounds=box.parentElement.getBoundingClientRect()
+ const top=window.visualViewport?.offsetTop||0
+ const above=bounds.top-top,below=top+(window.visualViewport?.height||innerHeight)-bounds.bottom
+ const upward=below<Math.min(320,innerHeight*.4)&&above>below
+ box.classList.toggle('above',upward)
+ box.style.maxHeight=Math.max(72,Math.min(320,innerHeight*.4,(upward?above:below)-12))+'px'
+}
+window.visualViewport?.addEventListener('resize',positionItems)
+window.visualViewport?.addEventListener('scroll',positionItems)
 function hideItems(){
  const input=$('.itemSearch #query')
  if(!input)return
@@ -1003,7 +1030,9 @@ function hideItems(){
 }
 document.addEventListener('click',e=>{
  if(!isPos())return
- if(e.target.id==='query')showItems()
+ if(e.target.closest('.entryCell')&&!e.target.closest('.itemSearch,#results')){
+  $('#query').focus();showItems()
+ }else if(e.target.id==='query')showItems()
  else hideItems()
 },true)
 document.addEventListener('focusin',e=>{
@@ -1702,7 +1731,7 @@ function mayAct(a,id){
  if(a==='payment')return isPos()&&has(view)&&(['cash','card'].includes(id)||canDefer())
  if(a==='scan')return id?has('product'):scanView()&&has(view)
  if(['go','menu','close','print','profile','logout','sync','receipt'].includes(a))return true
- if(['tier','hold','held','resume','discard','replace','cancelReplace','newInvoice','mode','add','inc','remove','dec','clear','checkout'].includes(a))return isPos()&&has(view)
+ if(['tier','hold','held','resume','discard','appendLine','replace','cancelReplace','newInvoice','mode','add','inc','remove','dec','clear','checkout'].includes(a))return isPos()&&has(view)
  if(['openTill','closeTill','tillReport'].includes(a))return has('shifts')
  if(a==='refund')return mayReturn(m.invoices.get(id))
  if(a==='allBack')return allowed('returns')
@@ -1840,12 +1869,23 @@ async function action(a,id){
   }else{setDraft(view,freshDraft());saveDesk();render()}
   $('#query').focus()
   return
+ case 'appendLine':{
+  const input=startItem()
+  if(innerWidth>850)input.focus({preventScroll:true})
+  input.scrollIntoView({block:'nearest'})
+  return
+ }
  case 'replace':{
+  if($('#query').replaceLine)$('#basket').innerHTML=basket()
   const input=$('#query')
   input.replaceLine=cart()[+id]
   input.placeholder='بديل عن '+input.replaceLine.name
   query=input.value=''
-  $('[data-a=cancelReplace]').hidden=false
+  const cell=$('.billTable .itemName[data-id="'+id+'"]').parentElement
+  cell.replaceChildren(input.closest('.itemSearch'))
+  cell.closest('tr').querySelector('.lineRemove').innerHTML=ib('cancelReplace','x','إلغاء التغيير')
+  $('.itemEntry').hidden=true
+  $('[data-a=appendLine]').hidden=true
   input.focus();showItems();return
  }
  case 'cancelReplace':$('#basket').innerHTML=basket();return
@@ -2043,7 +2083,13 @@ document.addEventListener('keydown',e=>{
  }
  if(modal.open||locked()||!scanView()||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return
  if(isPos()&&!$('#results').hidden){
-  if(e.key==='Escape'){if($('#query').replaceLine)$('#basket').innerHTML=basket();hideItems();$('#query').focus();return}
+  if(e.key==='Escape'){
+   if($('#query').replaceLine)$('#basket').innerHTML=basket()
+   hideItems()
+   const target=$('.itemEntry').hidden?$('[data-a=appendLine]'):$('#query')
+   target.focus()
+   return
+  }
   if(['ArrowDown','ArrowUp'].includes(e.key)){
    e.preventDefault()
    const choices=[...document.querySelectorAll('#results .pick:enabled')]
@@ -2058,8 +2104,9 @@ document.addEventListener('keydown',e=>{
    if(!modal.open)e.target.select()
  }else if(e.key.length===1&&e.key!==' '&&!e.target.closest('input,select,textarea,[contenteditable]')){
    // Keyboard-wedge readers can start a new scan after clicking a basket button.
-   $('#query').focus()
-   $('#query').select()
+   const input=isPos()&&$('.itemEntry').hidden&&!$('#query').replaceLine?startItem():$('#query')
+   input.focus()
+   input.select()
  }
 })
 let saving=false

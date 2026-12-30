@@ -40,6 +40,7 @@ try{
  await click('[data-a=tier][data-id=wholesale]')
  await click('#query');await click('.pick')
  await click('[data-a=mode][data-id=carton]')
+ await click('[data-a=appendLine]')
  await click('#query');await click('.pick')
  assert.match(await p.innerText('.checkout'),/222.00/)
  assert.doesNotMatch(await p.innerText('.basket'),/منتهي/)
