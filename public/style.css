@@ -25,7 +25,7 @@ button{padding:0;background:none;border:0;display:inline-flex;align-items:center
 button:active:not(:disabled){transform:scale(.98)}
 button:disabled{opacity:.47;cursor:default}
 button:focus-visible,summary:focus-visible,input:focus,select:focus{outline:3px solid var(--tone-focus);outline-offset:2px}
-input::placeholder{color:#738498;opacity:1}
+input::placeholder{color:var(--muted);opacity:1}
 input:focus,select:focus{border-color:var(--primary)}
 input[type=checkbox],input[type=radio]{accent-color:var(--primary)}
 body{font-variant-numeric:tabular-nums}
@@ -429,7 +429,7 @@ dialog .total{margin:16px 0;border-radius:12px}
 }
 
 /* The selection sets the unit for new lines only. */
-.unitTabs{display:flex;background:var(--tone-soft-hover);gap:3px;border:1px solid var(--border);border-radius:10px;padding:3px}
+.unitTabs{display:flex;background:var(--tone-soft);gap:3px;border:1px solid var(--border);border-radius:10px;padding:3px}
 .unitTabs button{font-size:13px;font-weight:750;color:var(--muted);justify-content:center;gap:6px;min-height:35px;border-radius:7px;white-space:nowrap;flex:1;padding:0 12px}
 .unitTabs [aria-pressed=true]{background:white;color:var(--primary);box-shadow:0 1px 4px #152c5520}
 .pick.byPack:not(:disabled){border-color:var(--tone-line)}
@@ -698,7 +698,7 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 .salePick:disabled strong{background:var(--quiet);color:var(--muted)}
 .billHead{background:var(--tone-soft);border-bottom:1px solid var(--tone-line);padding:8px 13px;color:var(--tone-ink)}
 .billHead h2{font-size:16px;margin:0}
-.billHead .tier{background:var(--tone-soft-hover)}
+.billHead .tier{background:var(--tone-soft)}
 .billParty{padding:9px 12px}
 .billParty select{height:36px;min-width:0;width:0;font-size:13px}
 .billParty .link{font-size:12px;white-space:nowrap;padding:5px 3px;border-radius:6px}
@@ -780,17 +780,32 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
 @media screen{
  :root[data-night]{
   color-scheme:dark;--bg:#101925!important;--surface:#192738;--quiet:#203247;--ink:#edf4fd;--muted:#b4c4d6;
-  --field:#44596f;--line:#304156;--border:#354961;--tone-soft:#233a52;--tone-soft-hover:#2d465f;--tone-line:#405674;--tone-ink:#c9e3ff;
+  --field:#586f86;--line:#304156;--border:#354961;
   --shadow:0 2px 8px #060e1b26;
  }
- [data-night] :is(#bar,dialog,.historyTotals>div,.checkout,.itemSearch #results,.sampleInvoice,.actions,.login,.period,.chip,.buyOption,.settings .stack,.supplierBreakdown,.entryRow,.billParty,.invoice,.receipt,.savedDraft){
+ :root[data-night], [data-night] [data-form=appearance]{
+  --tone-soft:#233a52;--tone-soft-hover:#2d465f;--tone-line:#405674;--tone-ink:#c9e3ff;
+  --tone-focus:#91caffaa;
+ }
+ /* Each icon, chart and status uses a matched foreground and tint. */
+ [data-night] .green{--color:#70e6bd;--tint:#153f38;--edge:#30695b}
+ [data-night] .blue{--color:#9cd4ff;--tint:#233e59;--edge:#456888}
+ [data-night] .purple{--color:#cfb4ff;--tint:#3b3254;--edge:#655287}
+ [data-night] .orange{--color:#ffbc80;--tint:#493324;--edge:#805339}
+ [data-night] .red{--color:#ffa4ae;--tint:#4b2936;--edge:#804254}
+ [data-night] .teal{--color:#77e0db;--tint:#153f46;--edge:#346770}
+ [data-night] .sky{--color:#89dbff;--tint:#1c3e53;--edge:#366886}
+ [data-night] .gold{--color:#ffda85;--tint:#463922;--edge:#786039}
+ [data-night] .pill{color:var(--color,var(--ink))}
+ [data-night] #bar,[data-night] .itemSearch #results,
+ [data-night] :is(dialog,.historyTotals>div,.checkout,.sampleInvoice,.actions,.login,.period,.chip,.buyOption,.settings .stack,.supplierBreakdown,.entryRow,.billParty,.invoice,.receipt,.savedDraft){
   color:var(--ink);background-color:var(--surface)
  }
  [data-night] #modal:has(.invoice) .actions,[data-night] .salePOS .checkout{background:var(--surface)}
- [data-night] :is(input:not([type=checkbox],[type=radio],[type=color]),select,.finder,.ghost,.searchbar,.unitTabs,.notice,th,.period,.historyTotals>div,.billTable tr.line:nth-child(even),.billTable .line .lineUnit,.supplierBreakdown dl,.bookSummary,.sampleInvoice,.user:hover,.avatar,.metricTop,.pick:hover){
+ [data-night] :is(input:not([type=checkbox],[type=radio],[type=color]),select:not(.period select),.finder,.ghost,.searchbar,.unitTabs,.notice,th,.historyTotals>div,.billTable tr.line:nth-child(even),.billTable .line .lineUnit,.supplierBreakdown dl,.bookSummary,.sampleInvoice,.user:hover,.avatar,.pick:hover){
   background:var(--quiet);color:var(--ink)
  }
- [data-night] .metricTop{background:transparent}
+ [data-night] .period option{background:var(--quiet);color:var(--ink)}
  [data-night] :is(.link,.ib,.searchbar,.ghost,.historyTotals strong,.unitTabs button,.itemName,.lineName .itemName,.pick,.mobileBrand,.salePOS .unitTabs button,.invoiceMeta bdi,.invoiceItems td,.invoiceHead strong,.invoiceHead h2,.metricRow,.invoiceSummary,.invoiceSummary strong,.invoiceSummary .invoiceTotal,.module strong,.settings h2,.billHead h2,.salePOS .stepper .ib){color:var(--ink)}
  [data-night] :is(.link,.ib,.unitTabs button[aria-pressed=true],.historyTotals strong,.billParty .link){color:#99ceff}
  [data-night] :is(.unitTabs [aria-pressed=true],.chip.selected,.saleMethods [aria-pressed=false],.billTable .line:hover,.itemSearch .pick:hover,tbody tr:hover,.ib:hover){background:#294461;color:#e3f2ff;border-color:#477095}
@@ -810,9 +825,8 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  [data-night] .searchbar kbd{background:#16202f}
  [data-night] .module{background:linear-gradient(112deg,color-mix(in srgb,var(--color) 20%,var(--surface)),var(--surface) 75%)}
  [data-night] .scroll td,[data-night] .scroll td:first-child,[data-night] .metricTop{color:var(--ink)}
- [data-night] .card .metricTop{background:none}
  [data-night] .scroll tr:hover td,[data-night] tr:hover td{background:var(--quiet)}
- [data-night] :is(.scanBtn,.equivalent,.nav.active svg,.blue .badge,.badge.blue,.pill.blue,.pill:not([class*=" "]),.module.blue span,.pill.blue small,.quickExpense .badge){color:#9cd4ff}
+ [data-night] :is(.scanBtn,.equivalent,.nav.active svg,.pill:not([class*=" "]),.pill.blue small){color:#9cd4ff}
  [data-night] .scroll td .link:not(.danger),[data-night] .scroll .link:not(.danger){color:#a8d7ff}
  [data-night] :is(.bookSummary,.bookSummary b,.historyTotals bdi,.scroll td small,.metricRow small){color:var(--muted)}
  [data-night] :is(.notice strong,.subtotal,.creditPreview,.bookStart strong){color:inherit}
@@ -821,9 +835,22 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  [data-night] .mobileBrand{color:var(--ink)}
  [data-night] .itemSearch #results,[data-night] .pick,[data-night] .itemSearch .pick,[data-night] form:has(.rightGrid) .actions{background:var(--surface);color:var(--ink)}
  [data-night] .itemSearch .pick:hover,[data-night] .itemSearch .pick:focus{background:var(--quiet)}
- [data-night] .stockActions .danger,[data-night] .stockActions [data-a=waste],[data-night] .stockActions [data-a=waste]:hover{background:#492b36;color:#ffb8bb}
+ [data-night] .stockActions .danger,[data-night] .stockActions .danger:hover,[data-night] .billTable .ib[data-a=remove]:hover{background:#492b36;color:#ffb8bb}
+ [data-night] .stockActions [data-a=waste],[data-night] .stockActions [data-a=waste]:hover{background:#493324;color:#ffca96}
  [data-night] .stockActions [data-a=moveToStore]{color:#8feacf;background:#184840}
  [data-night] .itemSearch .pick :is(small,span),[data-night] .user small{color:var(--muted)}
+ [data-night] :is(.settings .panelHead>svg,.dialogHead h2 svg,.empty>svg,.buyOption svg,.scanEntry .ib,.packFields legend,.invoiceHead svg,.ownerSetup,.sampleInvoice small,.rightOption:has(:checked),.accessHead select){color:var(--tone-ink)}
+ [data-night] .buyOption:has(:checked),[data-night] .themeChoices button[aria-pressed=true]{background:var(--tone-soft);color:var(--tone-ink);border-color:#8cc9ff}
+ [data-night] .brandPreview{background:var(--bg)}
+ [data-night] #scanner p{color:var(--muted)}
+ [data-night] #scanner h2 svg{color:var(--tone-ink)}
+ [data-night] .creditHint,[data-night] #saleIssue:not(:empty){color:#ffc48d}
+ [data-night] dialog:has(.rightGrid) .error{background:#492b36}
+ [data-night] .unitTabs button[aria-pressed=true]{box-shadow:inset 0 0 0 1px #78b8f1}
+ [data-night] :is(.ghost,.searchbar,.chip):hover{background:var(--tone-soft-hover);color:var(--ink);border-color:#6688a8}
+ [data-night] .finder:focus-within{border-color:#8ac4fa;box-shadow:0 0 0 2px var(--tone-soft-hover)}
+ [data-night] .notice.alert{border-color:#795836}
+ [data-night] .searchbar kbd,[data-night] .bell i{border-color:var(--field)}
 }
 #modal:has(#supplySheet){width:min(890px,96vw)}
 #supplyMatches{display:flex;flex-wrap:wrap;gap:6px;max-height:112px;overflow:auto}
@@ -1074,7 +1101,7 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
   & td[data-col=""]{grid-column:1/-1}
   & td:nth-child(odd):is(:last-child,:has(+ td[data-col=""]:last-child)):not(:has(+ td>.ib:only-child)){grid-column:1/-1}
   & td[data-col=""]:has(>.ib:only-child){grid-column:auto;align-self:end}
-  & td[data-col=""]>.link,& td[data-col=""]>.ib{background:var(--tone-soft);color:var(--primary);border-radius:8px;min-height:34px;padding-inline:10px}
+  & td[data-col=""]>:is(.link,.ib):not(.danger,[data-a=waste],[data-a=moveToStore]){background:var(--tone-soft);color:var(--tone-ink);border-radius:8px;min-height:34px;padding-inline:10px}
   & td[data-col=""]>.ib{width:auto}
   & td[data-col=""]>.ib::after{content:attr(aria-label);font-size:12px;font-weight:700}
   & td .pill{white-space:normal}

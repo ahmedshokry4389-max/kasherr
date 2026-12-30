@@ -36,6 +36,34 @@ const nav=async id=>{
  await page.click('nav [data-id="'+id+'"]')
  assert.equal(await page.getAttribute('nav [aria-current]','data-id'),id)
 }
+async function checkTheme(pageId,night){
+ const issues=await page.evaluate(({night,pageId})=>{
+  const failures=[]
+  if(document.documentElement.hasAttribute('data-night')!==night)failures.push('theme')
+  const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+  const luminance=color=>{
+   ctx.fillStyle=color
+   ctx.fillRect(0,0,1,1)
+   const [r,g,b]=Array.from(ctx.getImageData(0,0,1,1).data,v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+   return .2126*r+.7152*g+.0722*b+.05
+  }
+  const transparent='rgba(0, 0, 0, 0)'
+  for(const el of document.querySelectorAll('.metricTop,.period select')){
+   if(getComputedStyle(el).backgroundColor!==transparent)failures.push(el.className||el.id)
+  }
+  if(pageId==='accounts'&&document.querySelectorAll('.quickExpense .badge').length!==6)failures.push('expenses')
+  for(const el of document.querySelectorAll('.badge svg,.period svg,.chart,.empty>svg,.settings .panelHead>svg')){
+   if(!el.getClientRects().length)continue
+   let bg=el
+   while(bg&&getComputedStyle(bg).backgroundColor===transparent)bg=bg.parentElement
+   if(!bg)continue
+   const ratio=luminance(getComputedStyle(el).color)/luminance(getComputedStyle(bg).backgroundColor)
+   if(Math.max(ratio,1/ratio)<3)failures.push(el.parentElement.className)
+  }
+  return failures
+ },{pageId,night})
+ assert.deepEqual(issues,[],pageId+' night='+night+' '+issues.join(','))
+}
 async function checkWidth(label){
  const info=await page.evaluate(()=>{
   const nodes=[document.documentElement,...document.querySelectorAll('main .scroll,#modal[open],.heading,.billHead,.billTable,.saleActions,.metric,.module,.settings>.card')]
@@ -90,6 +118,15 @@ try{
   }
   for(const id of pages){
    await nav(id)
+   if(width===1366||width===360){
+    await checkTheme(id,false)
+    await page.evaluate(()=>document.querySelector('[data-a=night]').click())
+    await checkTheme(id,true)
+    await checkWidth('night '+width+' '+id)
+    if(id==='accounts')await capture('night-accounts-'+width)
+    await page.evaluate(()=>document.querySelector('[data-a=night]').click())
+    await checkTheme(id,false)
+   }
    if(id==='stock'&&width===360){
     await page.click('[data-a=supplyOpen]')
     await page.fill('#supplyQuery','7300101')
