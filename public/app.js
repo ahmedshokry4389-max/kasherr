@@ -633,16 +633,12 @@ function oldButton(person){
 }
 function startOldInvoice(person){
  if(!admin()||!person||!['customers','suppliers'].includes(view)||person.kind!==kind())throw Error('الحساب غير متاح')
- const next=person.kind==='customer'?'sale':'buy'
- loadDesk(next)
- const desk=desks[next],previous=desk.active
- if(previous.lines.length&&!confirm('تعليق الفاتورة الحالية وفتح فاتورة قديمة؟'))return
- go(next)
- if(previous.lines.length)desk.held.unshift({...previous,time:Date.now()})
- setDraft(next,{...freshDraft(),party:person.key,old:{date:'',sum:'',paid:''}})
- saveDesk()
- render()
- $('#oldFields input').focus()
+ dialog('فاتورة قديمة · '+esc(person.name),`<input type="hidden" name="id" value="${esc(person.key)}">
+ <div class="stack">
+ ${field('مبلغ الفاتورة بالجنيه','amount','','number','required min="0.01" max="10000000000" step="0.01" autofocus')}
+ ${field('تاريخ الفاتورة','invoiceDate','','date','required min="1970-01-01" max="'+daysAgo(1)+'"')}
+ <small>يُضاف المبلغ بالكامل إلى الحساب دون تغيير المخزون أو الخزنة. يمكن تسجيل السداد من كشف الحساب.</small>
+ </div>`,'oldInvoice','حفظ الفاتورة')
 }
 function peopleTable(searchOnly=false){
  const supplier=view==='suppliers'
@@ -1504,7 +1500,7 @@ function invoiceBody(r,title){
    </div>
    ${refund||r.correction?`<div class="invoiceReturn">الفاتورة الأصلية ${btn('receipt',esc(short(r.original)),'','link',r.original)} · ${esc(r.reason)}</div>`:''}
    ${refund&&!r.correction&&m.invoices.get(r.original)?.discount?'<div class="invoiceReturn">إجمالي كل صنف بعد نصيبه من خصم الفاتورة الأصلية</div>':''}
-   ${invoiceItems(r.lines)}
+   ${r.amountOnly?'':invoiceItems(r.lines)}
    <footer class="invoiceSummary">
      ${r.discount||r.discountRate?`<div><span>إجمالي الأصناف</span><strong>${cash(r.sum+r.discount)}</strong></div><div><span>${discountTitle(r.discountRate)}</span><strong>${cash(r.discount)}</strong></div>`:''}
      <div><span>${r.card?(refund?(sale?'المردود للبطاقة':'المسترد للبطاقة'):'المدفوع بالبطاقة'):refund?(sale?'المردود نقدًا':'المسترد نقدًا'):'المدفوع'}</span><strong>${cash(r.paid)}</strong></div>
@@ -1538,6 +1534,7 @@ function exportDoc(id){
  const rows=(supply?r.items:r.lines).map(l=>[l.name,quantityText(l.packSize&&l.qty%1000?cartonText(l.qty):qty(l.qty),l.packSize?'كرتونة':l.unit),money(l.price),money(l.value??lineTotal(l.price,l.qty))])
  const totals=supply?[[r.cancelled?'قيمة الفاتورة الملغاة':'إجمالي التوريد',money(r.cancelled?total(r.items):r.amount)]]:
   [...(r.discount?[['قبل الخصم',money(r.sum+r.discount)],['الخصم',money(r.discount)]]:[]),[refund?'المردود':'المدفوع',money(r.paid)],[refund?'تسوية الدين':'المتبقي',money(r.sum-r.paid)],[r.correction==='cancel'?'قيمة الإلغاء':refund?'إجمالي المرتجع':'إجمالي الفاتورة',money(r.sum)]]
+ if(r.amountOnly)return {title:title+' '+short(id),meta,headers:['البيان','المبلغ'],widths:[65,35],rows:[[labelOf(r),money(r.sum)]],totals}
  return {title:title+' '+short(r.invoiceId||id),meta,headers:['الصنف','الكمية','سعر الوحدة','الإجمالي'],widths:[40,20,20,20],rows,totals}
 }
 async function exportAction(a,id){
@@ -2328,6 +2325,12 @@ document.addEventListener('submit',async e=>{
     break
    }
    case 'expense':event=stamp('expense',{name:d.name.trim(),amount:amount(d.amount)});break
+   case 'oldInvoice':{
+    if(!admin()||m.people.get(d.id)?.kind!==kind())throw Error('الحساب غير متاح')
+    if(!d.invoiceDate||d.invoiceDate>daysAgo(1))throw Error('حدّد تاريخًا سابقًا لليوم')
+    event=stamp('pastInvoice',{party:d.id,amount:amount(d.amount),invoiceDate:d.invoiceDate,invoiceOffset:new Date().getTimezoneOffset()})
+    break
+   }
    case 'pay':event=stamp('payment',{party:d.id,amount:amount(d.amount)});break
    case 'party':event=stamp('party',{key:d.id||uid(),kind:kind(),name:d.name.trim(),phone:d.phone.trim()});break
    case 'product':event=productEvent(d);break
@@ -2381,7 +2384,7 @@ document.addEventListener('submit',async e=>{
     catch(err){toast('تم حفظ الصنف، ولم يُضف للفاتورة. '+err.message)}
     if(innerWidth>850)$('#query').focus()
   }
-  else if(type==='invoice'||type==='refund'){
+  else if(type==='invoice'||type==='refund'||type==='oldInvoice'){
    receipt(event.id)
    if(type==='invoice'&&form.dataset.print==='yes')await printCurrent()
   }

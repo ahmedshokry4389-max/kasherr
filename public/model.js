@@ -76,14 +76,15 @@ export const day=time=>{
 export const stamp=(type,data)=>({v:2,...data,type,id:uid(),time:Date.now()})
 // Keep the signed entry timestamp for auditing. The document date is a calendar
 // day, independent of the terminal's timezone and of the active cash drawer.
-export const historical=e=>['sale','buy'].includes(e.type)&&e.invoiceDate!==undefined
+export const historical=e=>e.type==='pastInvoice'||['sale','buy'].includes(e.type)&&e.invoiceDate!==undefined
 function validHistory(e){
  const offset=e.invoiceOffset??0
  if(!Number.isInteger(offset)||offset < -840||offset>720)return false
  const created=new Date(e.time-offset*60000)
  return e.v===2&&str(e.party)&&!e.shift&&str(e.invoiceDate)&&validDate(e.invoiceDate)&&
    e.invoiceDate>='1970-01-01'&&Number.isFinite(+created)&&e.invoiceDate<created.toISOString().slice(0,10)&&
-   ['cash','partial','credit'].includes(e.method)&&total(e.lines)>(e.discount||0)
+   (e.type==='pastInvoice'?num(e.amount)&&e.amount>0&&e.lines===undefined&&e.paid===undefined:
+    ['cash','partial','credit'].includes(e.method)&&total(e.lines)>(e.discount||0))
 }
 export const cashTypes=['sale','buy','payment','expense','refund','invoiceTrash']
 const str=x=>typeof x==='string'&&x.trim().length>0&&x.length<=150
@@ -278,6 +279,7 @@ export function valid(e){
       return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v===2?validInvoiceQty(l,e.type==='sale'):!l.packSize||l.qty%1000===0))&&
         validPayment(e)&&(!historical(e)||validHistory(e))
     case 'count':return str(e.key)&&Number.isSafeInteger(e.before)&&num(Math.abs(e.before))&&num(e.after)
+    case 'pastInvoice':return validHistory(e)
     case 'payment':return str(e.party)&&num(e.amount)&&e.amount>0
     case 'expense':return str(e.name)&&num(e.amount)&&e.amount>0
     default:return false
@@ -566,7 +568,8 @@ function changeInvoice(m,e,row){
  if(source.card)row.card=source.card*sign
  if(source.discount)row.discount=source.discount
  if(source.discountRate)row.discountRate=source.discountRate
- if(sale){
+ if(source.amountOnly)row.amountOnly=true
+ else if(sale){
   if(!e.hidden){
    source.lines=lines.map(l=>({...l}))
    source.reappliedProfit=source.sum-lines.reduce((n,l)=>n+l.costValue,0)
@@ -660,6 +663,19 @@ function apply(m,e,verify){
   const shift=e.shift?getShift(m,e):null
   const row={v:e.v,device:e.device,id:e.id,time:e.time,type:e.type,actor:e.actor,operator,shift:e.shift,date:day(e.time),sum:0,profit:0,cash:0}
   if(e.type==='invoiceTrash')changeInvoice(m,e,row)
+  if(historical(e)){
+    ensure(validHistory(e),'راجع تاريخ الفاتورة القديمة والحساب')
+    Object.assign(row,{recordedAt:e.time,date:e.invoiceDate,time:Date.parse(e.invoiceDate+'T12:00:00Z')+(e.invoiceOffset??0)*60000})
+  }
+  if(e.type==='pastInvoice'){
+    const person=people.get(e.party)
+    ensure(person,'الحساب غير موجود')
+    ensure(!m.invoices.has(e.id),'تم حفظ الفاتورة بالفعل')
+    Object.assign(row,{type:person.kind==='customer'?'sale':'buy',party:e.party,sum:e.amount,paid:0,amountOnly:true,lines:[],returned:[],credited:0})
+    adjust(person,e.amount)
+    m.invoices.set(e.id,row)
+    m.hasAmountOnly=true
+  }
   if(e.type==='sale'||e.type==='buy'){
     const sale=e.type==='sale'
     const person=people.get(e.party)
@@ -667,11 +683,7 @@ function apply(m,e,verify){
     ensure(e.lines.every(l=>goods.has(l.key)),'الصنف غير موجود')
     ensure(e.lines.every(l=>!goods.get(l.key).archived),'الفاتورة بها صنف محذوف. راجعها مع الأدمن')
     ensure(validPayment(e),'راجع الخصم وطريقة الدفع والمبلغ المدفوع')
-    if(historical(e)){
-      ensure(validHistory(e),'راجع تاريخ الفاتورة القديمة والحساب')
-      Object.assign(row,{recordedAt:e.time,date:e.invoiceDate,time:Date.parse(e.invoiceDate+'T12:00:00Z')+(e.invoiceOffset??0)*60000})
-      m.hasHistorical=true
-    }
+    if(historical(e))m.hasHistorical=true
     const gross=total(e.lines),discount=e.discount||0,sum=gross-discount
     const card=e.method==='card'?e.paid:0
     Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum,cash:card?0:sale?e.paid:-e.paid,returned:e.lines.map(()=>0),credited:0})
