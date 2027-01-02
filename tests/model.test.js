@@ -6,6 +6,25 @@ import {join} from 'node:path'
 import {once} from 'node:events'
 import {makeServer} from '../server.js'
 import {employeeView,fromEmployeeView} from '../public/scope.js'
+test('shop debt and repayment remain separate, dated and scoped to storeBook',()=>{
+ const entry=(kind,amount,date,data)=>stamp('storeDebt',{kind,amount,note:'',businessDay:'2026-12-'+date,...data})
+ const first=entry('debt',8700,20,{name:'سعيد',phone:''})
+ const ref={account:first.id},paid=entry('payment',4000,22,ref),more=entry('debt',300,21,ref)
+ const events=[first,paid,more]
+ assert.ok(events.every(valid))
+ const m=project(events),account=m.storeDebts.get(first.id)
+ assert.deepEqual(account.rows.map(r=>r.balance),[8700,9000,5000])
+ assert.deepEqual([m.people.size,m.journal.length,m.storeBook.length,m.goods.size],[0,0,0,0])
+ assert.throws(()=>appendEvent(m,entry('payment',5100,21,ref)),/السداد/)
+ assert.throws(()=>appendEvent(m,entry('payment',100,19,ref)),/السداد/)
+ assert.equal(account.balance,5000)
+ const user={key:'u',active:true,role:'employee',permissions:['storeBook']}
+ const view=employeeView(m,user,'device',3)
+ assert.equal(fromEmployeeView(JSON.parse(JSON.stringify(view)),[]).storeDebts.get(first.id).balance,5000)
+ assert.equal(employeeView(m,{...user,permissions:['customers','accounts']},'device',3).storeDebts,undefined)
+ appendEvent(m,entry('payment',5000,23,ref))
+ assert.equal(account.balance,0)
+})
 import {stamp,valid,project,stats,partyStatement,supplierTotals,day,storeStatement,storeTransfer,appendEvent,saleRisks,refundQuote} from '../public/model.js'
 const product=stamp('product',{key:'p',name:'وزن',category:'خضار',code:'001',unit:'كجم',open:1000,min:500,cost:1500,price:2300})
 const customer=stamp('party',{key:'c',kind:'customer',name:'محمد',phone:''})

@@ -63,7 +63,7 @@ export function employeeView(m,user,device,seq){
     if(has('allShifts')||has('shifts')&&s.actor===user.key)shifts.push({...s,rows:s.rows.map(r=>r.id)})
     else if(s.device===device&&!s.close)shifts.push({id:s.id,device,actor:s.actor,operator:s.operator,rows:[]})
   }
-  return {seq,user,products,archived,parties,shifts,journal,...(has('storeBook')?{storeBook:m.storeBook.map(({allocations,...row})=>has('stock')&&allocations?
+  return {seq,user,products,archived,parties,shifts,journal,...(has('storeBook')?{storeDebts:[...m.storeDebts],storeBook:m.storeBook.map(({allocations,...row})=>has('stock')&&allocations?
     {...row,allocations:cost?allocations:allocations.map(withoutCost)}:row)}:{}),shop:{name:m.shop.name,owner:m.shop.owner,appearance:m.shop.appearance}}
 }
 
@@ -75,6 +75,7 @@ export function fromEmployeeView(view,pending){
   const m=project([])
   m.shop=shop
   m.storeBook=structuredClone(view.storeBook||[])
+  if(can(user,'storeBook'))m.storeDebts=new Map(structuredClone(view.storeDebts||[]))
   m.staff.set(user.key,user)
   for(const p of products.concat(archived)){
     m.goods.set(p.key,p)

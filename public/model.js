@@ -253,6 +253,34 @@ function recordStoreEntry(m,e,operator){
  m.storeBook=next
  audit(m,e,'المحل · '+row.name,diff(prev,row,['businessDay','name','amount','qty','price','note']))
 }
+function validStoreDebt(e){
+ return e.v===2&&['debt','payment'].includes(e.kind)&&num(e.amount)&&e.amount>0&&
+  str(e.businessDay)&&validDate(e.businessDay)&&typeof e.note==='string'&&e.note.length<=150&&
+  (e.account===undefined?e.kind==='debt'&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=40:str(e.account))
+}
+// Store credit is part of the manually recorded shift, never a second sale or drawer movement.
+function recordStoreDebt(m,e,operator){
+ ensure(validStoreDebt(e),'راجع بيانات مديونية المحل')
+ const key=e.account??e.id,old=m.storeDebts.get(key)
+ ensure(e.account?old:!old,'راجع حساب عميل المحل')
+ const account=old||{key,name:e.name.trim(),phone:e.phone.trim(),debt:0,paid:0,balance:0,rows:[]}
+ if(!old)ensure(![...m.storeDebts.values()].some(a=>a.name===account.name&&a.phone===account.phone),'العميل مسجّل في المحل. أضف الدين إلى حسابه الحالي')
+ const payment=e.kind==='payment',change=payment?-e.amount:e.amount
+ const row={id:e.id,kind:e.kind,amount:e.amount,businessDay:e.businessDay,time:e.time,operator,note:e.note}
+ const rows=account.rows
+ let index=rows.length
+ while(index&&rows[index-1].businessDay>row.businessDay)index--
+ const balance=(rows[index-1]?.balance||0)+change
+ ensure(balance>=0&&(!payment||rows.slice(index).every(r=>r.balance>=e.amount)),'السداد يتجاوز مديونية العميل في هذا التاريخ أو بعده')
+ ensure(Number.isSafeInteger(account.debt+e.amount),'المبلغ كبير جدًا')
+ audit(m,e,'المحل · '+account.name+' · '+(payment?'سداد':'مديونية'),[['amount',account.balance,account.balance+change]])
+ row.balance=balance
+ for(let i=index;i<rows.length;i++)rows[i].balance+=change
+ rows.splice(index,0,row)
+ account[payment?'paid':'debt']+=e.amount
+ account.balance+=change
+ m.storeDebts.set(key,account)
+}
 export function valid(e){
   if(!e||!str(e.id)||!Number.isSafeInteger(e.time)||e.time<=0||e.time>=8640000000000000)return false
   if(e.actor!==undefined&&(!str(e.actor)||!encoded(e.signature,88)))return false
@@ -260,6 +288,7 @@ export function valid(e){
   switch(e.type){
     case 'invoiceTrash':return e.v===2&&str(e.original)&&str(e.rev)&&str(e.reason)&&typeof e.hidden==='boolean'
     case 'storeBook':return validStoreEntry(e)
+    case 'storeDebt':return validStoreDebt(e)
     case 'staff':return str(e.key)&&str(e.name)&&validAccess(e)&&typeof e.active==='boolean'&&
       authFields(e.auth)
     case 'recovery':return str(e.actor)&&authFields(e.auth)
@@ -621,6 +650,7 @@ function apply(m,e,verify){
   const operator=staff.get(e.actor)?.name||m.shop.owner
   switch(e.type){
     case 'storeBook':return recordStoreEntry(m,e,operator)
+    case 'storeDebt':return recordStoreDebt(m,e,operator)
     case 'staff':return member(m,e)
     case 'recovery':
       ensure(m.staff.get(e.actor)?.role==='manager','الأدمن الرئيسي فقط')
@@ -847,6 +877,7 @@ function apply(m,e,verify){
 // corrupting the authoritative balances or stopping unrelated tills.
 export function project(events,{verify,allowConflicts=false}={}){
   const m={storeBook:[],versions:new Map(),issues:new Map(),reviewed:new Set(),codes:new Map(),blocked:new Set(),audit:[],shop:{name:'متجري',owner:'المدير'},goods:new Map(),people:new Map(),journal:[],staff:new Map(),shifts:new Map(),active:new Map(),invoices:new Map(),conflicts:[]}
+  m.storeDebts=new Map()
   for(const e of events){
     try{apply(m,e,verify)}
     catch(error){

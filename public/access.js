@@ -63,6 +63,7 @@ export function canManage(actor,target){
 }
 export function requiredRight(m,e){
   switch(e.type){
+    case 'storeDebt':return 'storeBook'
     case 'sale':case 'buy':case 'product':case 'waste':case 'storeBook':case 'expense':return e.type
     case 'party':return e.kind==='customer'?'customers':'suppliers'
     case 'payment':return m.people.get(e.party)?.kind==='customer'?'collect':'settle'

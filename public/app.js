@@ -868,6 +868,45 @@ function expenseDialog(key){
  if(preset)modal.querySelector('[name=amount]').focus()
 }
 const bookKinds={opening:'بضاعة البداية',supply:'توريد من المخزن',shift:'وردية'}
+function debtActions(a){
+ return btn('debtAdd','إضافة دين','plus','link',a.key)+(a.balance?btn('debtPay','سداد','wallet','link',a.key):'')
+}
+function debtList(query=''){
+ const q=searchText(query)
+ const accounts=[...m.storeDebts.values()].filter(a=>searchText(a.name+' '+a.phone).includes(q)).sort((a,b)=>b.balance-a.balance||a.name.localeCompare(b.name,'ar'))
+ if(!accounts.length)return empty(q?'لا يوجد عميل مطابق':'لم تُسجّل مديونيات للمحل بعد')
+ return accounts.map(a=>`<div class="debtRow">
+ <div><strong>${esc(a.name)}</strong>${a.phone?'<small><bdi dir="ltr">'+esc(a.phone)+'</bdi></small>':''}</div>
+ <span>المتبقي <strong>${cash(a.balance)}</strong></span>
+ <div class="tools">${debtActions(a)}${btn('debtHistory','كشف الحساب','receipt','link',a.key)}</div></div>`).join('')
+}
+function debtPanel(){
+ const list=[...m.storeDebts.values()]
+ const sum=k=>cash(list.reduce((s,a)=>s+a[k],0))
+ return panel('مديونيات عملاء المحل',btn('debtAdd','عميل جديد','plus','btn ghost'),`
+ <div class="bookSummary"><span>الديون <b>${sum('debt')}</b></span><span>المسدّد <b>${sum('paid')}</b></span><span>المتبقي <b>${sum('balance')}</b></span></div>
+ <div class="debtBody stack"><small>سجّل مبيعات الآجل ضمن إجمالي الوردية. هذا السجل للمتابعة فقط، ولا يؤثر على البضاعة أو حسابات الكاشير.</small>
+ ${list.length?'<input id="debtSearch" type="search" placeholder="بحث باسم عميل المحل أو الهاتف" aria-label="بحث في مديونيات المحل">':''}
+ <div id="debtList">${debtList()}</div></div>`,'debtPanel')
+}
+function debtDialog(action,key){
+ const a=m.storeDebts.get(key),pay=action==='debtPay'
+ if(!a&&(key||action!=='debtAdd'))throw Error('راجع حساب عميل المحل')
+ if(action==='debtHistory')return dialog('كشف حساب المحل · '+esc(a.name),`
+ <div class="bookSummary"><span>الديون ${cash(a.debt)}</span><span>المسدّد ${cash(a.paid)}</span><b>المتبقي ${cash(a.balance)}</b></div>
+ ${table(['التاريخ','البيان','دين','سداد','الرصيد'],a.rows.map(r=>[
+ '<bdi>'+esc(r.businessDay)+'</bdi><small>'+esc(r.operator)+'</small>',esc(r.note)||(r.kind==='debt'?'دين':'سداد'),
+ r.kind==='debt'?cash(r.amount):'—',r.kind==='payment'?cash(r.amount):'—',cash(r.balance)]))}
+ <div class="actions">${debtActions(a)}</div>`)
+ dialog(pay?'سداد مديونية المحل':a?'إضافة دين للمحل':'عميل جديد · مديونيات المحل',`<div class="stack">
+ <input type="hidden" name="kind" value="${pay?'payment':'debt'}">
+ ${a?`<input type="hidden" name="account" value="${esc(key)}"><strong>${esc(a.name)} · المتبقي ${cash(a.balance)}</strong>`:
+ field('اسم العميل','name','','text','required')+field('الهاتف (اختياري)','phone','','tel')}
+ ${field('التاريخ','businessDay',daysAgo(0),'date','required max="'+daysAgo(0)+'"')}
+ ${number(pay?'قيمة السداد بالجنيه':'قيمة الدين بالجنيه','amount','','.01','.01')}
+ ${field('ملاحظات (اختياري)','note')}
+ </div>`,'storeDebt',pay?'تأكيد السداد':'تسجيل الدين')
+}
 let bookDay='',bookLimit=40
 function storeBook(){
  const started=m.storeBook.length>0
@@ -877,7 +916,7 @@ function storeBook(){
  <h2>قيمة البضاعة الموجودة في المحل</h2>
  <p>اجمع قيمة البضاعة بسعر البيع وسجّل الإجمالي مرة واحدة. بعد كده اختَر «نقل للمحل» بجوار الصنف في المخزون وسجّل مبيعات كل وردية هنا.</p>
  ${btn('bookEntry','تسجيل قيمة البداية','plus','btn primary','opening')}
- <small>قيمة البداية لا تخصم من المخزن. مبيعات الورديات مستقلة عن فواتير الكاشير.</small></section>`
+ <small>قيمة البداية لا تخصم من المخزن. مبيعات الورديات مستقلة عن فواتير الكاشير.</small></section>`+debtPanel()
  const {opening,supply,sold,balance,history}=storeStatement(m.storeBook)
  const tiles=[['قيمة البداية',opening,'store','blue'],['توريدات المخزن',supply,'boxes','purple'],['مبيعات الورديات',sold,'shopping-cart','orange'],['البضاعة المتبقية',balance,'wallet','green']]
  const rows=history.filter(r=>!bookDay||r.businessDay===bookDay).reverse()
@@ -896,7 +935,7 @@ function storeBook(){
  return title+`<div class="grid metrics">${tiles.map(([label,n,i,c])=>`<div class="card metric ${c}"><div class="metricTop"><span class="badge">${icon(i)}</span>${label}</div>
  <div class="metricRow"><b>${cash(n)}</b></div></div>`).join('')}</div>
  <p class="bookHint">الباقي = قيمة البداية + توريدات المخزن − مبيعات الورديات المسجّلة يدويًا. فواتير الكاشير لا تدخل في حساب المحل.</p>`+
- panel('سجل المحل',filter,`<div class="bookSummary">
+ debtPanel()+panel('سجل المحل',filter,`<div class="bookSummary">
  <span>${bookDay?'ورديات اليوم المحدد':'كل الورديات'} <b>${shifts.length}</b></span>
  <span>التوريدات <b>${cash(incoming)}</b></span><span>المبيعات <b>${cash(sales)}</b></span></div>`+
  table(['التاريخ / المسجّل','الحركة','بضاعة مضافة','المبيعات','الباقي بعدها',...(admin()?['']:[])],entries)+
@@ -1851,7 +1890,7 @@ function mayAct(a,id){
  if(a==='supplyReceipt')return has('storeBook')
  if(['supplyEdit','supplyCancel','supplyAdd','supplyRemove'].includes(a))return ['stock','storeBook'].includes(view)&&has('stock')&&has('storeBook')
  if(['moveToStore','supplyOpen','startSupply'].includes(a))return view==='stock'&&has('stock')&&has('storeBook')
- if(['bookEntry','bookFilter','bookMore'].includes(a))return view==='storeBook'&&has('storeBook')
+ if(['bookEntry','bookFilter','bookMore','debtAdd','debtPay','debtHistory'].includes(a))return view==='storeBook'&&has('storeBook')
  if(a==='reuseExpense')return has('expense')
  if(['historyPage','historyBack','historyReset'].includes(a))return !!historyParty()
  if(a==='payment')return isPos()&&has(view)&&(['cash','card'].includes(id)||canDefer())
@@ -1893,6 +1932,7 @@ async function action(a,id){
  case 'supplyReceipt':return supplyReceipt(id)
  case 'moveToStore':return bookForm('supply',null,p)
  case 'bookEntry':return bookForm(id)
+ case 'debtAdd':case 'debtPay':case 'debtHistory':return debtDialog(a,id)
  case 'bookEdit':{
   const row=m.storeBook.find(r=>r.id===id)
   if(!row)throw Error('تغيرت الحركة. راجع سجل المحل')
@@ -2084,6 +2124,7 @@ main.addEventListener('click',e=>{
  if(toggle)toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true'))
 })
 document.addEventListener('input',e=>{
+ if(e.target.id==='debtSearch'){$('#debtList').innerHTML=debtList(e.target.value);return}
  if(e.target.closest('#cancelSupply'))return
  if(e.target.closest('#supplySheet'))return e.target.id==='supplyQuery'?supplySearch():supplyTotal()
  if(e.target.closest('[data-form=storeBook]'))return previewBook()
@@ -2313,7 +2354,7 @@ document.addEventListener('submit',async e=>{
    if(innerWidth>850)$('#query').focus()
    return
   }
-  if(!admin()&&!['login','recover','storeBook','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
+  if(!admin()&&!['login','recover','storeBook','storeDebt','invoice','openTill','closeTill','refund','expense','party','pay','count','waste','product'].includes(type))throw Error('ليست لديك صلاحية لهذه العملية')
   switch(type){
    case 'recover':{
     if(!m.recovery||d.password!==d.confirm)throw Error('تأكد من رمز الاسترجاع وتطابق كلمتي المرور')
@@ -2366,6 +2407,13 @@ document.addEventListener('submit',async e=>{
    case 'link':
     if(await db.link(d.url.trim(),d.key.trim(),d.terminal)){render();await db.sync(refresh);toast(db.error||'تم ربط الجهاز')}
     return
+   case 'storeDebt':{
+    if(view!=='storeBook'||!has('storeBook'))throw Error('تحتاج صلاحية حساب المحل')
+    if(d.businessDay>daysAgo(0))throw Error('اختر اليوم أو تاريخًا سابقًا')
+    event=stamp('storeDebt',{kind:d.kind,businessDay:d.businessDay,amount:amount(d.amount),note:d.note.trim(),
+     ...(d.account?{account:d.account}:{name:d.name.trim(),phone:d.phone.trim()})})
+    break
+   }
    case 'storeBook':{
     const transfer=d.kind==='supply'
     if(!has('storeBook')||(transfer?!has('stock')||!(view==='stock'||view==='storeBook'&&d.rev):view!=='storeBook'||d.rev&&!admin()))throw Error('ليست لديك صلاحية هذه الحركة')

@@ -391,6 +391,13 @@ dialog .total{margin:16px 0;border-radius:12px}
  .scroll,.card{overflow:visible}
  th,td{padding:5px;white-space:normal;font-size:11px}
 }
+.debtBody{padding:16px}
+.debtRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-bottom:var(--grid-rule)}
+.debtRow>div:first-child{flex:1;min-width:120px;overflow-wrap:anywhere}
+.debtRow small{display:block}
+#debtList{max-height:390px;overflow:auto}
+.debtRow .tools{display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:680px){.debtRow .tools{width:100%;justify-content:space-between}.debtRow{padding:10px 0}.debtPanel .panelHead{flex-wrap:wrap}}
 
 /* Staff, cash drawers and return receipts */
 .locked #side,.locked #bar,.locked #shade{display:none}
