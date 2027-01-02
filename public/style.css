@@ -1316,3 +1316,6 @@ main:has(.salePOS){padding:14px clamp(12px,1.4vw,24px)}
  .invoice .invoiceItems tbody tr:nth-child(n){border:0;padding:0}
  .invoice .invoiceItems tbody tr td{border:var(--grid-rule);border-width:1px;padding:4px}
 }
+
+#oldFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:10px;background:var(--soft)}
+#oldFields small{grid-column:1/-1}#oldFields input{width:100%;min-width:0}#oldBalance{font-size:20px;color:var(--primary);grid-column:1/-1}

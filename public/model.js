@@ -74,6 +74,17 @@ export const day=time=>{
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
 }
 export const stamp=(type,data)=>({v:2,...data,type,id:uid(),time:Date.now()})
+// Keep the signed entry timestamp for auditing. The document date is a calendar
+// day, independent of the terminal's timezone and of the active cash drawer.
+export const historical=e=>['sale','buy'].includes(e.type)&&e.invoiceDate!==undefined
+function validHistory(e){
+ const offset=e.invoiceOffset??0
+ if(!Number.isInteger(offset)||offset < -840||offset>720)return false
+ const created=new Date(e.time-offset*60000)
+ return e.v===2&&str(e.party)&&!e.shift&&str(e.invoiceDate)&&validDate(e.invoiceDate)&&
+   e.invoiceDate>='1970-01-01'&&Number.isFinite(+created)&&e.invoiceDate<created.toISOString().slice(0,10)&&
+   ['cash','partial','credit'].includes(e.method)&&total(e.lines)>(e.discount||0)
+}
 export const cashTypes=['sale','buy','payment','expense','refund','invoiceTrash']
 const str=x=>typeof x==='string'&&x.trim().length>0&&x.length<=150
 const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e12
@@ -265,7 +276,7 @@ export function valid(e){
     case 'party':return str(e.key)&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=100&&['customer','supplier'].includes(e.kind)
     case 'sale':case 'buy':
       return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v===2?validInvoiceQty(l,e.type==='sale'):!l.packSize||l.qty%1000===0))&&
-        validPayment(e)
+        validPayment(e)&&(!historical(e)||validHistory(e))
     case 'count':return str(e.key)&&Number.isSafeInteger(e.before)&&num(Math.abs(e.before))&&num(e.after)
     case 'payment':return str(e.party)&&num(e.amount)&&e.amount>0
     case 'expense':return str(e.name)&&num(e.amount)&&e.amount>0
@@ -293,6 +304,7 @@ export function authorize(m,e,verify){
   }
   if(verify)verify(e,actor.auth.pub)
   if(isAdmin(actor))return
+  ensure(!historical(e),'الفواتير القديمة للأدمن فقط')
   const right=requiredRight(m,e)
   ensure(right&&can(actor,right),'لا تملك صلاحية تنفيذ هذه الحركة')
   if(e.type==='sale'){
@@ -644,7 +656,7 @@ function apply(m,e,verify){
       return
     }
   }
-  if(cashTypes.includes(e.type)&&e.device&&active.has(e.device))ensure(e.shift,'اربط الحركة بالوردية المفتوحة')
+  if(!historical(e)&&cashTypes.includes(e.type)&&e.device&&active.has(e.device))ensure(e.shift,'اربط الحركة بالوردية المفتوحة')
   const shift=e.shift?getShift(m,e):null
   const row={v:e.v,device:e.device,id:e.id,time:e.time,type:e.type,actor:e.actor,operator,shift:e.shift,date:day(e.time),sum:0,profit:0,cash:0}
   if(e.type==='invoiceTrash')changeInvoice(m,e,row)
@@ -655,6 +667,11 @@ function apply(m,e,verify){
     ensure(e.lines.every(l=>goods.has(l.key)),'الصنف غير موجود')
     ensure(e.lines.every(l=>!goods.get(l.key).archived),'الفاتورة بها صنف محذوف. راجعها مع الأدمن')
     ensure(validPayment(e),'راجع الخصم وطريقة الدفع والمبلغ المدفوع')
+    if(historical(e)){
+      ensure(validHistory(e),'راجع تاريخ الفاتورة القديمة والحساب')
+      Object.assign(row,{recordedAt:e.time,date:e.invoiceDate,time:Date.parse(e.invoiceDate+'T12:00:00Z')+(e.invoiceOffset??0)*60000})
+      m.hasHistorical=true
+    }
     const gross=total(e.lines),discount=e.discount||0,sum=gross-discount
     const card=e.method==='card'?e.paid:0
     Object.assign(row,{lines:e.lines.map(l=>({...l})),paid:e.paid,party:e.party,sum,cash:card?0:sale?e.paid:-e.paid,returned:e.lines.map(()=>0),credited:0})

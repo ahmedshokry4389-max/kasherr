@@ -136,7 +136,7 @@ export function createSyncServer(db,secret,folder){
       })
     }finally{checking--}
   }
-  async function sync(query,store,{master,tokenHash,since,events,storeId,enroll,staff,extendedSales,extendedPurchases,invoiceCorrections}){
+  async function sync(query,store,{master,tokenHash,since,events,storeId,enroll,staff,extendedSales,extendedPurchases,invoiceCorrections,historicalInvoices}){
     const [client]=master?[]:await query('SELECT id FROM terminals WHERE token=?',tokenHash)
     if(!master&&!client)return invalidKey
     if(storeId&&storeId!==store)return [409,{error:'الخادم مرتبط بمتجر مختلف'}]
@@ -148,6 +148,7 @@ export function createSyncServer(db,secret,folder){
     const m=await ledger(query,store,n)
     if(device&&m.blocked.has(device))return [403,{revoked:true,error:'تم فصل هذا الجهاز بواسطة الأدمن'}]
     // Older tills would replay card payments into cash and miss invoice discounts.
+    if(m.hasHistorical&&historicalInvoices!==true)return [409,{error:'حدّث التطبيق قبل المزامنة لدعم الفواتير القديمة'}]
     if(m.hasCorrections&&invoiceCorrections!==true)return [409,{error:'حدّث التطبيق قبل المزامنة لدعم سلة الفواتير'}]
     if((m.extendedSales&&extendedSales!==true)||(m.extendedPurchases&&extendedPurchases!==true))return [409,{error:'حدّث البرنامج لدعم البطاقات والخصومات. أغلق كل نوافذ الكاشير وافتحه مجددًا.'}]
     let grant

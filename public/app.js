@@ -79,6 +79,7 @@ const tenders={cash:'نقدي',card:'بطاقة',credit:'آجل',partial:'دفع
 const paymentLabel=r=>r.card?'بطاقة':onCredit(r)?(r.paid?'آجل · دفع جزئي':'آجل'):'نقدي'
 function labelOf(r){
  if(r.correction)return (r.correction==='cancel'?'إلغاء ':'استعادة ')+(r.kind==='sale'?'بيع':'شراء')
+ if(r.recordedAt&&!r.voided)return (r.type==='sale'?'بيع':'شراء')+' سابق · '+paymentLabel(r)
  if(r.voided)return r.type==='sale'?'بيع ملغى':'شراء ملغى'
  if(r.type==='sale')return r.card?'بيع ببطاقة':'بيع '+paymentLabel(r)
  if(r.type==='buy')return r.card?'شراء ببطاقة':onCredit(r)?'شراء '+paymentLabel(r):'شراء'
@@ -121,13 +122,15 @@ function saveDesk(){
  catch{throw Error('تعذر حفظ المسودة. راجع مساحة المتصفح قبل مغادرة الفاتورة')}
 }
 const isWholesale=()=>isSale()&&desks.sale.active.wholesale
-const tender=(d=desks[view].active)=>d.method||(d.credit?'credit':'cash')
+const oldBill=()=>desks[view]?.active.old
+const tender=(d=desks[view].active)=>d.old?(!amount(d.old.paid)?'credit':amount(d.old.paid)===amount(d.old.sum)?'cash':'partial'):d.method||(d.credit?'credit':'cash')
 const onAccount=()=>['credit','partial'].includes(tender())
 const canDiscount=()=>isSale()?has('price'):has('buy')
 const canDefer=()=>isSale()?has('credit'):has('buy')
 const percentMode=()=>desks[view].active.discountRate!=null
 const discountInput=()=>desks[view].active.discountRate??desks[view].active.discount??0
 function invoiceDiscount(){
+ if(oldBill())return oldBill().sum?Math.max(0,total(cart())-amount(oldBill().sum)):0
  const n=discountInput()
  if(!percentMode())return n
  if(!Number.isSafeInteger(n)||n<0||n>10000)return -1
@@ -154,7 +157,7 @@ function changeTier(wholesale){
 }
 function holdCart(){
  if(!cart().length)throw Error('أضف صنفًا أولًا')
- if(discountProblem())throw Error(discountProblem())
+ if(!oldBill()&&discountProblem())throw Error(discountProblem())
  const desk=desks[view]
  saveDesk()
  desk.held.unshift({...desk.active,time:Date.now()})
@@ -163,7 +166,7 @@ function holdCart(){
 }
 function heldList(){
  const rows=desks[view].held.map(d=>`<div class="savedDraft"><div><strong>${['credit','partial'].includes(tender(d))&&!d.party?'اختر العميل':personName({party:d.party,type:view,card:tender(d)==='card'})} · ${cash(total(d.lines)-(d.discountRate!=null?percentageDiscount(total(d.lines),d.discountRate):d.discount||0))}</strong> ${pill(esc(tenders[tender(d)]),'orange')}
- <small>${day(d.time)} · ${time(d.time)} ${isSale()?(d.wholesale?'· جملة':'· قطاعي'):''}</small>
+ <small>${d.old?'فاتورة قديمة · '+esc(d.old.date)+' · ':''}${day(d.time)} · ${time(d.time)} ${isSale()?(d.wholesale?'· جملة':'· قطاعي'):''}</small>
  <small>${d.lines.map(l=>stockName(m.goods.get(l.key),l.name)+' × '+invoiceQty(l)).join('، ')}</small></div>
  <div class="tools">${btn('resume','استكمال','','btn primary',d.id)}${ib('discard','trash-2','حذف الفاتورة المعلقة',d.id)}</div></div>`)
  dialog('الفواتير المعلّقة',`<p class="hint">الفواتير المحفوظة لهذا الحساب على هذا الجهاز. لا تحجز رصيدًا في المخزون.</p>`+(rows.join('')||empty('لا توجد فواتير معلّقة')))
@@ -361,7 +364,7 @@ function lowList(list){
 }
 function invoiceTable(rows,compact=false){
  return table(['الرقم','النوع','البيان',compact?'الوقت':'التاريخ','الإجمالي',...(compact?[]:['آجل / تسوية','الموظف',''])],rows.map(r=>[
- btn('receipt','#'+esc(short(r.id)),'','link',r.id),pill(labelOf(r),r.type==='sale'?'green':r.type==='buy'?'blue':r.type==='refund'?'red':'purple'),personName(r),compact?time(r.time):r.date,r.type==='count'?qty(r.after-r.before):cash(r.type==='refund'?-r.sum:r.sum),...(compact?[]:[r.lines?cash((r.type==='refund'?-1:1)*(r.sum-r.paid)):'—',esc(r.operator),ib('receipt','eye','التفاصيل',r.id)])]))
+ btn('receipt','#'+esc(short(r.id)),'','link',r.id),pill(labelOf(r),r.type==='sale'?'green':r.type==='buy'?'blue':r.type==='refund'?'red':'purple'),personName(r),compact&&!r.recordedAt?time(r.time):r.date,r.type==='count'?qty(r.after-r.before):cash(r.type==='refund'?-r.sum:r.sum),...(compact?[]:[r.lines?cash((r.type==='refund'?-1:1)*(r.sum-r.paid)):'—',esc(r.operator),ib('receipt','eye','التفاصيل',r.id)])]))
 }
 const scanView=()=>isPos()||view==='stock'||view==='counts'
 function finder(ph='بحث بالاسم أو الباركود'){
@@ -625,6 +628,22 @@ function productStatusDialog(p,archive){
   <input type="hidden" name="archived" value="${archive}">`,'productStatus',archive?'تأكيد الحذف':'استرجاع الصنف')
 }
 let historyView=null,supplierFigures
+function oldButton(person){
+ return admin()?btn('oldInvoice','فاتورة قديمة','calendar-days','link',person.key):''
+}
+function startOldInvoice(person){
+ if(!admin()||!person||!['customers','suppliers'].includes(view)||person.kind!==kind())throw Error('الحساب غير متاح')
+ const next=person.kind==='customer'?'sale':'buy'
+ loadDesk(next)
+ const desk=desks[next],previous=desk.active
+ if(previous.lines.length&&!confirm('تعليق الفاتورة الحالية وفتح فاتورة قديمة؟'))return
+ go(next)
+ if(previous.lines.length)desk.held.unshift({...previous,time:Date.now()})
+ setDraft(next,{...freshDraft(),party:person.key,old:{date:'',sum:'',paid:''}})
+ saveDesk()
+ render()
+ $('#oldFields input').focus()
+}
 function peopleTable(searchOnly=false){
  const supplier=view==='suppliers'
  if(supplier&&!searchOnly)supplierFigures=supplierTotals(m.journal,m.people)
@@ -635,7 +654,7 @@ function peopleTable(searchOnly=false){
    btn('statement',esc(p.name),'','link',p.key),esc(p.phone)||'—',
    ...(supplier?[cash(figures?.purchases??0),cash(figures?.paid??0)]:[]),
    p.advance?pill('رصيد مقدم '+cash(p.advance),'orange'):cash(p.balance),
-   '<div class="tools">'+btn('statement','سجل التعاملات','receipt','link',p.key)+
+   '<div class="tools">'+btn('statement','سجل التعاملات','receipt','link',p.key)+oldButton(p)+
     (p.balance>0&&has(supplier?'settle':'collect')?btn('pay','سداد','','link',p.key):'')+ib('party','pencil','تعديل',p.key)+'</div>'
   ]
  }))
@@ -669,7 +688,7 @@ function ledgerAmounts(value,paid,balance,supplier,total=false){
 }
 function ledgerDetails({row:r,value,paid,balance},supplier){
  const label=supplier&&r.type==='payment'?'سداد للمورد':labelOf(r)
- return [r.date+'\n'+time(r.time),label+'\n#'+short(r.id),...ledgerAmounts(value,paid,balance,supplier)]
+ return [r.date+'\n'+(r.recordedAt?'':time(r.time)),label+'\n#'+short(r.id),...ledgerAmounts(value,paid,balance,supplier)]
 }
 function ledgerTotals({netTotal,netCash,balance},supplier){
  return ['الإجمالي','',...ledgerAmounts(netTotal,netCash,balance,supplier,true)]
@@ -712,11 +731,11 @@ function historyResults(person){
  const summary='<div class="historyTotals">'+totals.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('')+'</div>'
  const headings=['التاريخ والوقت','الحركة','القيمة','المدفوع','تغيّر الدين','الرصيد بعدها','الموظف']
  const rows=visible.map(({row:r,change,balance})=>{
-   const name=r.correction||r.voided?labelOf(r):r.type==='payment'?'سداد للمورد':r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
+   const name=r.correction||r.voided||r.recordedAt?labelOf(r):r.type==='payment'?'سداد للمورد':r.type==='refund'?labelOf(r):types[r.type]+' '+paymentLabel(r)
    const color=r.type==='payment'?'green':r.type==='refund'?'red':'blue'
    const direction=r.cash<0?'مدفوع':'مسترد'
    return [
-    `<bdi>${esc(r.date)}</bdi><small>${time(r.time)}</small>`,
+    `<bdi>${esc(r.date)}</bdi><small>${r.recordedAt?'':time(r.time)}</small>`,
     pill(name,color)+btn('receipt','<bdi>#'+esc(short(r.id))+'</bdi>','','link',r.id),
     cash(r.sum),r.card?cash(Math.abs(r.card))+'<small>'+(r.type==='refund'?'رد للبطاقة':'بطاقة')+'</small>':r.cash?cash(Math.abs(r.cash))+'<small>'+direction+'</small>':'—',
     change?pill('<bdi dir="ltr">'+(change>0?'+':'−')+money(Math.abs(change))+'</bdi>',change>0?'orange':'green'):'—',
@@ -729,7 +748,7 @@ function historyResults(person){
 }
 function historyPage(person){
  const supplier=person.kind==='supplier'
- const actions=btn('historyBack',nav[view][0],nav[view][1],'btn ghost')+exportButtons()+btn('print','طباعة الكشف','printer','btn ghost')+
+ const actions=btn('historyBack',nav[view][0],nav[view][1],'btn ghost')+oldButton(person)+exportButtons()+btn('print','طباعة الكشف','printer','btn ghost')+
   (person.balance>0&&has(supplier?'settle':'collect')?btn('pay',supplier?'سداد للمورد':'سداد','banknote','btn primary',person.key):'')
  const sub=person.phone?'<bdi>'+esc(person.phone)+'</bdi>':''
  const head=supplier&&!printingReport?heading('كشف حساب المورد · '+esc(person.name),sub,actions):
@@ -980,9 +999,29 @@ function discountProblem(){
  if(!Number.isSafeInteger(d)||d<0||d>total(cart()))return 'الخصم لازم يكون بين صفر وإجمالي الأصناف.'
  return ''
 }
+function oldFields(old){
+ return `<div id="oldFields" class="pad">
+ ${field('تاريخ الفاتورة','date',old.date,'date','required min="1970-01-01" max="'+daysAgo(1)+'"')}
+ ${field('إجمالي الفاتورة بالجنيه','sum',old.sum,'number','required min="0.01" step="0.01"')}
+ ${field('المدفوع وقتها بالجنيه','paid',old.paid,'number','required min="0" step="0.01" placeholder="اكتب 0 لو آجل بالكامل"')}
+ <small>أدخل أسعار الأصناف الأصلية. الفرق بين مجموع الأصناف والإجمالي يُسجّل خصمًا. المخزون يتغيّر الآن من غير تغيير درج الوردية.</small></div>`
+}
+function oldProblem(){
+ const old=oldBill()
+ if(!admin()||m.people.get(parties[view])?.kind!==kind())return 'راجع صلاحية الأدمن والحساب'
+ if(!old.date||old.date< '1970-01-01'||old.date>daysAgo(1))return 'حدّد تاريخًا سابقًا لليوم'
+ if(!old.sum||amount(old.sum)<=0)return 'أدخل إجمالي الفاتورة القديمة'
+ if(old.paid===''||amount(old.paid)<0||amount(old.paid)>amount(old.sum))return 'أدخل المدفوع من صفر إلى إجمالي الفاتورة'
+ if(cart().length&&amount(old.sum)>total(cart()))return 'الإجمالي أكبر من مجموع الأصناف. راجع الكميات وأسعار الوحدات.'
+ return ''
+}
+function oldBalance(){
+ const {sum,paid}=oldBill()
+ return sum&&paid!==''&&amount(paid)>=0&&amount(paid)<=amount(sum)?cash(amount(sum)-amount(paid)):'—'
+}
 function invoiceProblem(checkInputs=true){
  if(checkInputs&&isSale()&&$('.billTable [data-qty][aria-invalid=true]'))return 'صحّح كمية الكرتونة قبل إتمام البيع'
- const issue=discountProblem()||creditProblem()
+ const issue=(oldBill()&&oldProblem())||discountProblem()||creditProblem()
  if(issue)return issue
  const net=total(cart())-invoiceDiscount()
  if(cart().length&&net===0&&tender()!=='cash')return 'اختر نقدي لتسجيل فاتورة إجماليها صفر.'
@@ -991,6 +1030,10 @@ function invoiceProblem(checkInputs=true){
 }
 function updateInvoiceTotals(){
  const gross=total(cart()),problem=invoiceProblem()
+ if(oldBill()){
+  $('#oldBalance').innerHTML=oldBalance()
+  $('#oldDiscount').innerHTML=oldBill().sum?cash(invoiceDiscount()):'—'
+ }
  $('#itemsTotal').innerHTML=cash(gross)
  if($('#saleDiscount'))$('#saleDiscount').max=percentMode()?100:gross/100
  if($('#discountValue'))$('#discountValue').innerHTML=discountProblem()?'':'قيمة الخصم '+cash(invoiceDiscount())
@@ -1016,25 +1059,26 @@ function startItem(){
 }
 function basket(){
  query=''
+ const old=oldBill()
  const items=cart(),gross=total(items),problem=invoiceProblem(false),disable=problem||!items.length||!items.every(availableLine)
  const priceTabs=`<div class="unitTabs tier" role="group" aria-label="نوع السعر"><button type="button" data-a="tier" data-id="retail" aria-pressed="${!isWholesale()}">قطاعي</button><button type="button" data-a="tier" data-id="wholesale" aria-pressed="${isWholesale()}">جملة</button></div>`
  const party=isSale()?'العميل':'المورد'
  const anonymous=tender()==='card'?(isSale()?'بدون حساب عميل':'بدون حساب مورد'):(isSale()?'عميل نقدي':'شراء نقدي')
  const choices=[['',onAccount()?'اختر '+party:anonymous],...m.parties.filter(p=>p.kind===kind()).map(p=>[p.key,p.name])]
- return `<div class="billHead"><h2>${icon('receipt-text',20)} ${isSale()?'فاتورة بيع':'فاتورة شراء'} ${pill(items.length)}</h2>${isSale()?priceTabs:''}<div class="billCommands">${items.length?'<small class="autoSaved">حفظ تلقائي</small>':''}${btn('newInvoice','إنشاء فاتورة','plus','btn primary')}</div></div>
- <div class="billParty"><select id="partySelect" aria-label="${party}" ${onAccount()?'required':''}>${options(choices,parties[view])}</select>
- ${has(isSale()?'customers':'suppliers')?ib('party','plus',isSale()?'إضافة عميل':'إضافة مورد'):''}${items.length?btn('hold','تعليق','clock','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
+ return `<div class="billHead"><h2>${icon('receipt-text',20)} ${isSale()?'فاتورة بيع':'فاتورة شراء'} ${old?'قديمة':''} ${pill(items.length)}</h2>${isSale()?priceTabs:''}<div class="billCommands">${items.length?'<small class="autoSaved">حفظ تلقائي</small>':''}${btn('newInvoice','إنشاء فاتورة','plus','btn primary')}</div></div>
+ ${old?oldFields(old):''}<div class="billParty"><select ${old?'disabled':''} id="partySelect" aria-label="${party}" ${onAccount()?'required':''}>${options(choices,parties[view])}</select>
+ ${!old&&has(isSale()?'customers':'suppliers')?ib('party','plus',isSale()?'إضافة عميل':'إضافة مورد'):''}${items.length?btn('hold','تعليق','clock','link'):''}${btn('held','المعلّقة ('+desks[view].held.length+')','','link')}</div>
  <div class="entryRow"><div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}</div></div>
  <div class="lines"><table class="billTable">
  <thead><tr><th scope="col">م</th><th scope="col">الصنف</th><th scope="col">الوحدة</th><th scope="col">الكمية</th><th scope="col">سعر الوحدة</th><th scope="col" aria-label="حذف"></th></tr></thead>
  <tbody>${items.map(basketLine).join('')}${itemEntry(items.length)}</tbody></table>
  <button type="button" class="btn ghost appendLine" data-a="appendLine" ${items.length?'':'hidden'}>${icon('plus',17)} إضافة</button></div>
  <div class="checkout"><div class="billSubtotal"><span>إجمالي الأصناف</span><strong id="itemsTotal">${cash(gross)}</strong>
- ${canDiscount()||discountInput()?`<label>خصم<select id="discountType" aria-label="نوع الخصم">${options([['amount','جنيه'],['percent','٪']],percentMode()?'percent':'amount')}</select>
+ ${old?`<span>الخصم <b id="oldDiscount">${old.sum?cash(invoiceDiscount()):'—'}</b></span>`:canDiscount()||discountInput()?`<label>خصم<select id="discountType" aria-label="نوع الخصم">${options([['amount','جنيه'],['percent','٪']],percentMode()?'percent':'amount')}</select>
  <input aria-label="${percentMode()?'نسبة خصم الفاتورة':'خصم الفاتورة بالجنيه'}" id="saleDiscount" type="number" min="0" step=".01" max="${percentMode()?100:gross/100}" value="${discountInput()/100}" ${items.length?'':'disabled'}></label>`:''}</div>
  ${percentMode()?`<small id="discountValue">${discountProblem()?'':'قيمة الخصم '+cash(invoiceDiscount())}</small>`:''}
  <div class="billTotal"><strong>المجموع النهائي</strong><b id="netTotal">${discountProblem()?'—':cash(gross-invoiceDiscount())}</b></div>
- <div class="methodTitle">طريقة الدفع</div>${paymentSwitch()}<small id="saleIssue" role="status">${problem}</small>
+ ${old?`<div class="methodTitle">المتبقي على الحساب</div><div class="saleMethods"><b id="oldBalance">${oldBalance()}</b></div>`:'<div class="methodTitle">طريقة الدفع</div>'+paymentSwitch()}<small id="saleIssue" role="status">${problem}</small>
  <div class="saleActions"><button type="button" class="btn finishSale" data-a="checkout" ${disable?'disabled':''}>${icon('circle-check')}${isSale()?'إتمام البيع':'إتمام الشراء'}</button>
  <button type="button" class="btn printSale" data-a="checkout" data-id="print" ${disable?'disabled':''}>${icon('printer',18)}${isSale()?'بيع وطباعة':'شراء وطباعة'}</button>
  ${items.length?ib('clear','trash-2','إلغاء الفاتورة'):''}</div></div>`
@@ -1389,6 +1433,7 @@ function packDetails(d){
  return {packSize:Number(d.packSize),packWholesale:d.packWholesale===''?null:amount(d.packWholesale),packCode:d.packCode.trim(),packPrice:d.packPrice===''?null:amount(d.packPrice),packCost:d.packCost===''?null:amount(d.packCost)}
 }
 function paymentFields(sum){
+ if(oldBill())return `<div class="notice">تاريخ الفاتورة ${esc(oldBill().date)} · المدفوع وقتها ${cash(amount(oldBill().paid))} · المتبقي ${oldBalance()}<br>سيتم ${isSale()?'خصم الكميات من':'إضافة الكميات إلى'} المخزون الحالي دون التأثير على الوردية المفتوحة.</div>`
  if(tender()==='card')return isSale()?'<p class="notice">تأكّد من نجاح الدفع على ماكينة البطاقة قبل الحفظ. البرنامج يسجّل المبلغ فقط ولا يضيفه لدرج النقدية.</p>':'<p class="notice">تأكّد من دفع المبلغ للمورد بالبطاقة قبل الحفظ. يُسجّل خارج درج النقدية.</p>'
  if(tender()==='credit')return `<div class="notice creditPreview">آجل بالكامل على حساب ${isSale()?'العميل':'المورد'} <strong id="creditDue">${cash(sum)}</strong></div>`
  if(tender()==='partial')return field(isSale()?'المدفوع نقدًا الآن':'المدفوع للمورد نقدًا الآن','paid',desks[view].active.partial?.party===parties[view]&&desks[view].active.partial.sum===sum?desks[view].active.partial.value:'','number',`min=".01" max="${(sum-1)/100}" step=".01" required autofocus`)+
@@ -1409,8 +1454,8 @@ function checkout(print=false){
  if(problem)throw Error(problem)
  const n=total(cart())-invoiceDiscount()
  if(!admin()&&isSale()&&!ownShift())return openTill()
- if(currentShift()&&!ownShift())throw Error('أغلق وردية الموظف السابق من شاشة الورديات')
- dialog((isSale()?'تأكيد البيع · ':'تأكيد الشراء · ')+esc(tenders[tender()]),`<h3>${personName({party:parties[view],type:view,card:tender()==='card'})}</h3>
+ if(!oldBill()&&currentShift()&&!ownShift())throw Error('أغلق وردية الموظف السابق من شاشة الورديات')
+ dialog((oldBill()?'فاتورة قديمة · ':'')+(isSale()?'تأكيد البيع · ':'تأكيد الشراء · ')+esc(tenders[tender()]),`<h3>${personName({party:parties[view],type:view,card:tender()==='card'})}</h3>
  ${isSale()?cart().map(l=>saleWarning(m.goods.get(l.key),l,true)?`<p>${esc(l.name)} · ${saleWarning(m.goods.get(l.key),l,true)}</p>`:'').join(''):''}
   ${cart().some(l=>l.packSize)?table(['الصنف','الكمية','الإجمالي'],cart().map(l=>[esc(l.name),invoiceQty(l),cash(lineTotal(l.price,l.qty))])):''}
  ${invoiceDiscount()?`<p>إجمالي الأصناف ${cash(total(cart()))} · ${discountTitle(desks[view].active.discountRate)} ${cash(invoiceDiscount())}</p>`:''}
@@ -1452,7 +1497,7 @@ function invoiceBody(r,title){
    </header>
    <div class="invoiceMeta">
      <div>رقم ${r.correction?'الحركة':refund?'المرتجع':'الفاتورة'} <bdi>${esc(short(r.id))}</bdi></div>
-     <div>التاريخ <bdi>${r.date}</bdi> <bdi>${time(r.time)}</bdi></div>
+     <div>التاريخ <bdi>${r.date}</bdi> <bdi>${r.recordedAt?'فاتورة قديمة':time(r.time)}</bdi></div>
      <div>${sale?'العميل':'المورد'} <bdi>${personName(r)}</bdi></div>
      <div>الموظف <bdi>${esc(r.operator)}</bdi></div>
      ${!refund?`<div>طريقة الدفع <bdi>${paymentLabel(r)}</bdi></div>`:''}
@@ -1489,7 +1534,7 @@ function exportDoc(id){
  if(!supply&&(!mayRead(r)||!r.lines))throw Error('الفاتورة غير متاحة')
  const p=m.people.get(r.party),refund=r.type==='refund'
  const title=supply?'توريد للمحل'+(r.cancelled?' · ملغاة':''):r.correction||r.voided||refund?labelOf(r):r.type==='sale'?'فاتورة بيع':'فاتورة شراء'
- const meta=[r.businessDay||r.date,time(r.time),p?.name,r.operator,supply?r.note:paymentLabel(r),r.original?'أصل '+short(r.original):''].filter(Boolean).join(' · ')
+ const meta=[r.businessDay||r.date,r.recordedAt?'فاتورة قديمة':time(r.time),p?.name,r.operator,supply?r.note:paymentLabel(r),r.original?'أصل '+short(r.original):''].filter(Boolean).join(' · ')
  const rows=(supply?r.items:r.lines).map(l=>[l.name,quantityText(l.packSize&&l.qty%1000?cartonText(l.qty):qty(l.qty),l.packSize?'كرتونة':l.unit),money(l.price),money(l.value??lineTotal(l.price,l.qty))])
  const totals=supply?[[r.cancelled?'قيمة الفاتورة الملغاة':'إجمالي التوريد',money(r.cancelled?total(r.items):r.amount)]]:
   [...(r.discount?[['قبل الخصم',money(r.sum+r.discount)],['الخصم',money(r.discount)]]:[]),[refund?'المردود':'المدفوع',money(r.paid)],[refund?'تسوية الدين':'المتبقي',money(r.sum-r.paid)],[r.correction==='cancel'?'قيمة الإلغاء':refund?'إجمالي المرتجع':'إجمالي الفاتورة',money(r.sum)]]
@@ -1873,6 +1918,7 @@ async function action(a,id){
  case 'count':return dialog('جرد '+esc(p.name),`<input name="id" type="hidden" value="${esc(id)}"><input name="before" type="hidden" value="${p.stock}"><p>الرصيد المسجل ${quantityLabel(p.stock,p.unit)}</p>`+number('الكمية الفعلية','after',Math.max(0,qty(p.stock)),fractional(p.unit)?'.001':1),'count','تسجيل الجرد')
  case 'party':return dialog((id?'تعديل ':'إضافة ')+(kind()==='customer'?'عميل':'مورد'),`<input type="hidden" name="id" value="${esc(id)}"><div class="stack">${field('الاسم','name',person?.name,'text','required autofocus')+field('رقم الهاتف','phone',person?.phone,'tel')}</div>`,'party')
  case 'pay':return dialog((person.kind==='supplier'?'سداد للمورد · ':'سداد · ')+esc(person.name),`<input type="hidden" name="id" value="${esc(id)}"><p>المستحق الحالي ${cash(person.balance)}</p>`+field('قيمة السداد','amount',person.kind==='supplier'?'':person.balance/100,'number',`min=".01" max="${person.balance/100}" step=".01" required`),'pay','تأكيد السداد')
+ case 'oldInvoice':return startOldInvoice(person)
  case 'statement':
   if(!['customers','suppliers'].includes(view)||person?.kind!==kind())throw Error('الحساب غير متاح')
   historyView={key:id,from:'',to:'',page:0}
@@ -1988,6 +2034,12 @@ document.addEventListener('input',e=>{
  if(e.target.closest('[data-form=storeBook]'))return previewBook()
  if(e.target.matches('#basket [data-qty],#basket [data-price]')){
   try{cacheTyping(e.target)}catch(err){showError(err)}
+  return
+ }
+ if(e.target.closest('#oldFields')&&isPos()){
+  const el=e.target
+  oldBill()[el.name]=el.validity.valid?el.value:''
+  try{saveDesk();updateInvoiceTotals()}catch(err){showError(err)}
   return
  }
  if(e.target.id==='saleDiscount'&&isPos()){
@@ -2307,12 +2359,13 @@ document.addEventListener('submit',async e=>{
      }
     }
     if(problem)throw Error(problem)
-    const paid=tender()==='credit'?0:d.paid===undefined?sum:amount(d.paid)
+    const paid=oldBill()?amount(oldBill().paid):tender()==='credit'?0:d.paid===undefined?sum:amount(d.paid)
     if(tender()==='partial'&&(!Number.isSafeInteger(paid)||paid<=0||paid>=sum))throw Error('أدخل دفعة أكبر من صفر وأقل من الإجمالي')
     if(!onAccount()&&paid!==sum)throw Error('اختر دفع جزئي لتسجيل دفعة نقدية والباقي آجل')
     if(paid>sum)throw Error('المدفوع أكبر من الإجمالي')
     saveDesk()
-    event={...stamp(view,{lines,paid,party:parties[view],method:tender(),discount:invoiceDiscount(),...(percentMode()?{discountRate:discountInput()}:{})}),id:desks[view].active.id}
+    const history=oldBill()?{invoiceDate:oldBill().date,invoiceOffset:new Date().getTimezoneOffset()}:{}
+    event={...stamp(view,{...history,lines,paid,party:parties[view],method:tender(),discount:invoiceDiscount(),...(percentMode()?{discountRate:discountInput()}:{})}),id:desks[view].active.id}
     break
    }
   }

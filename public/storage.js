@@ -1,6 +1,6 @@
 import {sign,verifySignature,unlock} from './auth.js'
 import {fromEmployeeView} from './scope.js'
-import {valid,project,uid,appendEvent,day,validInvoiceQty,validQty,cashTypes,refundQuote,fitsStock} from './model.js'
+import {valid,project,uid,appendEvent,day,validInvoiceQty,validQty,cashTypes,refundQuote,fitsStock,historical} from './model.js'
 const database=await new Promise((resolve,reject)=>{
   const req=indexedDB.open('baqala-v1',1)
   req.onupgradeneeded=()=>req.result.createObjectStore('data')
@@ -138,7 +138,7 @@ export async function add(event,session){
     if(s.reauth||s.config?.staff&&session?.actor!==s.config.staff)throw Error('أعد تسجيل الدخول')
     const m=snapshot()
     event={...event,device:s.device}
-    if(cashTypes.includes(event.type)){
+    if(cashTypes.includes(event.type)&&!historical(event)){
       const shift=m.active.get(s.device)
       if(shift)event.shift=shift.id
     }
@@ -205,7 +205,7 @@ export async function restore(data){
   await daily()
 }
 async function request(config,since,events,storeId,enroll){
-  const res=await fetch(config.url+'/sync',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({since,events,storeId,enroll,staff:config.staff,extendedSales:true,extendedPurchases:true,invoiceCorrections:true}),signal:AbortSignal.timeout(12000)})
+  const res=await fetch(config.url+'/sync',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({since,events,storeId,enroll,staff:config.staff,extendedSales:true,extendedPurchases:true,invoiceCorrections:true,historicalInvoices:true}),signal:AbortSignal.timeout(12000)})
   const data=await res.json()
   if(res.status===403&&data.revoked)throw Object.assign(Error(data.error),{revoked:true})
   if(res.status===403&&data.reauth)throw Object.assign(Error(data.error),{reauth:true})
