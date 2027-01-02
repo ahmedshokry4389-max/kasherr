@@ -1,0 +1,214 @@
+/* Garden phone layout. Desktop and print keep the original layouts. */
+#gardenNav,.gardenOnly,.productSymbols{display:none}
+.billFooter{display:contents}
+@media screen and (max-width:680px){
+ :root{
+  --dock:calc(68px + env(safe-area-inset-bottom,0px));--radius:18px;
+  --shadow:0 2px 3px #12291f06,0 6px 18px -10px #17372b26;
+  --garden:#126956;--leaf:#104e42;--mint:#dcefe7;
+  scroll-padding-bottom:calc(var(--dock) + 14px)
+ }
+ :root:not([data-night]){
+  --primary:var(--garden)!important;--sidebar:var(--leaf)!important;
+  --ink:#183632;--muted:#526d66;--bg:#e9f1ed;--quiet:#f4f9f6;
+  --border:#d5e4dc;--line:#dbe6e1;--field:#b6cfc4;--grid-rule:1px solid var(--field);
+  background:var(--bg)!important
+ }
+ :root[data-night]{--garden:#8de0bd;--mint:#234a44;--leaf:#163e3a;--grid-rule:1px solid #496076}
+ #gardenNav:not(:empty){
+  display:flex;position:fixed;inset:auto 0 0;z-index:7;height:var(--dock);padding:6px 5px calc(5px + env(safe-area-inset-bottom,0px));background:var(--surface);box-shadow:0 -3px 16px #102c2110;border-top:1px solid var(--border)
+ }
+ .locked #gardenNav:not(:empty){display:none}
+ #gardenNav button{flex:1;justify-content:center;gap:1px;color:var(--muted);font-size:12px;flex-direction:column}
+ #gardenNav span{display:grid;place-items:center;width:51px;height:30px;border-radius:30px}
+ #gardenNav [aria-current]{color:var(--garden);font-weight:850}
+ #gardenNav [aria-current] span{background:var(--mint)}
+ #shell{padding-bottom:var(--dock)}
+ .locked #shell{padding:0}
+ #toast{bottom:calc(12px + var(--dock))}
+ #bar{gap:3px;padding:0 10px;height:60px}
+ #bar .user{padding:0;border:0}
+ #bar .mobileBrand{font-size:17px;color:var(--ink);flex:0 1 auto;max-width:27vw}
+ #bar .ib,#bar .searchbar{height:40px;width:34px}
+ #bar .shiftFlag{display:none}
+ #gardenStatus{display:inline-flex;gap:4px;margin-inline-start:5px;font-size:10px;background:var(--mint);padding:5px 8px;border-radius:22px;color:var(--garden);white-space:nowrap}
+ #main{padding:14px 13px 18px}
+ #main .heading{align-items:center;gap:9px;margin-bottom:13px}
+ #main h1{font-size:21px}
+ #main .btn,dialog .btn{min-height:44px;border-radius:12px}
+ #main .heading .sub{font-size:12px}
+ #main .pad{padding:12px}
+ #main .panelHead{gap:8px;flex-wrap:wrap}
+ #main .panelHead h2{font-size:16px}
+ #main .card{box-shadow:var(--shadow)}
+ #main .finder{height:46px;border-radius:13px}
+ #main .finder input{font-size:14px;min-width:0}
+ #main .scroll{overscroll-behavior-inline:contain}
+ #main .heading .tools button{white-space:normal;line-height:1.4}
+ dialog{max-height:92dvh;border-radius:20px}
+ dialog .actions{flex-wrap:wrap;gap:8px}
+ dialog .dialogHead h2{overflow-wrap:anywhere}
+ #main[data-page=home]{display:flex;flex-direction:column;gap:13px}
+ #main[data-page=home]>:is(.heading,.metrics,.dailyStrip,.below,.sectionTitle){margin:0}
+ #main[data-page=home]>.sectionTitle{display:none}
+ #main[data-page=home]>.heading{order:4}
+ #main[data-page=home]>.metrics{order:5}
+ #main[data-page=home]>.dailyStrip{order:6}
+ #main[data-page=home]>.below{order:7}
+ #main[data-page=home]>.heading .tools{width:auto}
+ #main[data-page=home]>.heading .primary{display:none}
+ .gardenHome{display:grid;gap:13px;min-width:0;grid-template-columns:minmax(0,1fr)}
+ .gardenHello,.gardenDue{background:linear-gradient(115deg,#186858,var(--leaf));color:white;min-height:126px;border-radius:var(--radius);text-align:start;position:relative;overflow:hidden;padding:18px;box-shadow:var(--shadow)}
+ .gardenHello span{width:54%;overflow-wrap:anywhere}
+ .gardenHello strong{display:block;font-size:clamp(16px,4.6vw,21px);margin:4px 0}
+ .gardenHello small{display:flex;gap:6px;align-items:center;color:#d5f0e4}
+ .gardenScene{position:absolute;bottom:0;left:0;width:49%;max-height:115px}
+ .gardenStats,.stockSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:15px;gap:10px 6px;color:var(--muted);font-size:12px}
+ .gardenStats div:first-child{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:9px}
+ .gardenStats b,.stockSummary b,.gardenStats strong,.gardenDue strong{display:block;color:var(--ink);font-size:clamp(14px,3.8vw,18px);overflow-wrap:anywhere}
+ .gardenStats strong,.gardenDue strong{font-size:28px}
+ .gardenStats small,.gardenDue strong small{font-size:11px}
+ .gardenActions{display:flex;gap:10px}
+ #main .gardenActions button{flex:1;min-height:50px;font-size:15px}
+ #main .quick{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+ #main .quick .module{display:flex;flex-direction:column-reverse;justify-content:center;align-items:center;min-height:93px;background:var(--surface);padding:7px 0;gap:4px;border-radius:16px}
+ #main .quick .module .art{position:static;width:80%;max-width:64px;filter:none;z-index:auto}
+ #main .quick .module :is(small,span){display:none}
+ #main .quick strong{font-size:clamp(11px,3.2vw,14px);white-space:nowrap;color:var(--ink)}
+ .gardenLow{display:flex;background:var(--surface);border-radius:15px;color:var(--garden);padding:14px;font-weight:750;box-shadow:var(--shadow)}
+ .gardenLow svg:last-child{margin-right:auto}
+ .stockSummary{text-align:center;margin-bottom:12px;padding:12px}
+ .stockSummary b{font-size:20px}
+ .stockSummary div+div{border-inline-start:1px solid var(--border)}
+ .productIcon{display:inline-flex;width:36px;height:40px;flex:none;vertical-align:middle}
+ .productIcon svg{width:100%;height:100%}
+ #main[data-page=stock] #results tr{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);padding:9px 6px;gap:6px 2px;align-items:center;border-bottom:1px solid var(--field)}
+ #main[data-page=stock] #results tr td{border:none;font-size:12px;padding:4px;min-width:0}
+ #main[data-page=stock] #results td:first-child{grid-area:1/1;font-size:14px}
+ #main[data-page=stock] #results td[data-col^="قطاعي"]{grid-area:1/2;text-align:center}
+ #main[data-page=stock] #results td:nth-child(4){grid-area:1/3;text-align:center}
+ #main[data-page=stock] #results td:first-child:before{display:none}
+ #main[data-page=stock] #results tr:not(:has([aria-expanded=true])) td:not(:first-child,:nth-child(4),[data-col^="قطاعي"]){display:none}
+ #main[data-page=stock] #results td:last-child{grid-column:1/-1}
+ #main[data-page=stock] .stockDetails{display:flex;min-height:32px;color:var(--garden);gap:5px;font-size:12px}
+ #main[data-page=stock] .stockDetails[aria-expanded=true] svg{transform:rotate(180deg)}
+ #main[data-page=stock] .stockActions{display:flex;flex-wrap:wrap;justify-content:space-around}
+ #main[data-page=stock] .stockActions button{min-height:40px}
+ #main[data-page=stock] .stockName::after{display:none}
+ #main[data-page=stock] .stockName{font-size:13px}
+ #main[data-page=stock] .productIcon{float:right;margin-left:4px}
+ #main[data-page=stock] .pad.tools{gap:7px}
+ #main[data-page=stock] .finder{flex:1 1 44%;min-width:0}
+ #main[data-page=stock] #filter{flex:1 1 115px;min-width:114px}
+ #main[data-page=stock] .scanBtn{padding-inline:9px}
+ #main:is([data-page=customers],[data-page=suppliers])>.heading .sub{display:none}
+ #main:is([data-page=customers],[data-page=suppliers])>.heading .tools{width:auto}
+ .gardenDue{display:flex;align-items:center;justify-content:space-between;margin-bottom:13px}
+ .gardenDue strong{color:white}
+ .gardenDue>svg{color:#b6e3d4}
+ .gardenDue>div>small{display:block;margin-top:7px;color:#dcf4ed}
+ #main :is(.customerList,.supplierList) tr{border-top:1px solid var(--field);padding:10px 12px;gap:3px 8px}
+ #main :is(.customerList,.supplierList) tr:nth-child(even){background:var(--quiet)}
+ #main :is(.customerList,.supplierList) tr td{border:none;padding:0;min-width:0;overflow-wrap:anywhere}
+ #main :is(.customerList,.supplierList) tr td:first-child{display:flex;gap:8px;align-items:center}
+ .personIcon{width:35px;height:35px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--mint);color:var(--garden);font-size:16px;font-weight:800}
+ #main :is(.customerList,.supplierList) .tools{display:flex;flex-wrap:wrap;gap:4px 12px}
+ #main :is(.customerList,.supplierList) .tools button{min-height:38px;font-size:12px}
+ #main [data-a=pay]{padding:4px 14px;background:var(--mint);color:var(--garden);border-radius:10px}
+ #main .salePOS #basket{min-height:calc(100dvh - 91px - var(--dock));display:flex;flex-direction:column;border:none;background:transparent;box-shadow:none;gap:0}
+ #main .salePOS .billHead{background:var(--surface);padding:10px;gap:7px}
+ #main .salePOS .billHead h2{color:var(--ink)}
+ #main .autoSaved{display:none}
+ #main .billCommands{width:auto}
+ #main .billCommands button{font-size:12px;gap:3px;padding-inline:8px}
+ #main .salePOS .billHead{gap:5px}
+ #main .salePOS .billHead h2>svg{display:none}
+ #main .salePOS .billHead .unitTabs button{padding-inline:7px}
+ #main .salePOS .billParty{background:var(--surface);gap:6px}
+ #main .billParty select{min-width:100px;height:42px;font-size:14px}
+ #main .billParty .link{min-height:36px}
+ #main .salePOS .unitTabs button{min-height:36px;font-size:13px}
+ #main .entryRow,#main .salePOS .lines{background:var(--surface)}
+ #main .salePOS .lines{border-radius:0 0 var(--radius) var(--radius);margin-bottom:14px;padding:0 9px 8px}
+ #main .salePOS .billTable tr{grid-template-columns:minmax(0,1fr) 30% 21% 32px}
+ #main .salePOS .billTable tr :is(td,th):nth-child(n){border:0;min-width:0;font-size:12px}
+ #main .salePOS .billTable tr :is(th,td):first-child{display:none}
+ #main .salePOS .billTable thead tr{background:var(--mint);border-radius:9px}
+ #main .salePOS .billTable th{background:transparent;color:var(--ink);min-height:32px}
+ #main .salePOS .billTable .line .lineName{grid-area:1/1}
+ #main .salePOS .billTable .line td[data-label="الوحدة"]{grid-area:2/1}
+ #main .salePOS .billTable .line td[data-label="الكمية"]{grid-area:1/2/3/3}
+ #main .salePOS .billTable .line td[data-label="سعر الوحدة"]{grid-area:1/3/3/4}
+ #main .salePOS .billTable .line .lineRemove{grid-area:1/4/3/5}
+ #main .salePOS .billTable .line.danger td:first-child{display:flex;grid-column:1/-1}
+ #main .billTable .itemEntry td.entryCell{grid-column:1/-1;padding:8px 0}
+ #main .billTable .itemEntry td:not(.entryCell){display:none}
+ #main .billTable .itemEntry:has([data-a=cancelReplace]) .entryCell{grid-column:1/4}
+ #main .billTable .itemEntry td:last-child:has(button){display:flex}
+ #main .billTable .lineName .itemSearch #results{width:min(470px,calc(100vw - 65px))}
+ #main .billTable .itemSearch .finder{padding:0 10px}
+ #main .billTable .itemSearch #query{font-size:15px}
+ #main .billTable .itemSearch #results{right:0;width:100%;z-index:6}
+ #main .billTable .itemName{font-size:13px;min-height:36px}
+ #main .billTable .itemName strong{flex:1}
+ #main .billTable .itemName .productIcon{width:28px;height:32px}
+ #main .billTable .line .lineUnit{height:34px;font-size:12px;max-width:100%}
+ #main .billTable .line input{height:39px;padding:0 2px;font-size:14px}
+ #main .billTable .stepper{background:var(--mint);border-radius:10px;gap:0}
+ #main .billTable .stepper .ib{display:flex;width:27px;height:40px;color:var(--garden)}
+ #main .billTable .stepper input{flex:1;min-width:0;border:0;background:transparent;font-weight:800}
+ #main .billFooter{display:block;background:var(--surface);margin-top:auto;border-radius:var(--radius);box-shadow:0 -3px 15px #0a302115;border:1px solid var(--border)}
+ #main .appendLine{width:100%;margin:0;border:0;color:var(--garden);background:var(--mint);border-radius:var(--radius) var(--radius) 0 0}
+ #main .salePOS .checkout{background:var(--surface);border:0;border-radius:var(--radius);padding:9px 11px}
+ #main .checkout .methodTitle:has(+ [role=group]){display:none}
+ #main .billTotal{margin:5px 0;padding-block:4px}
+ #main .saleActions{margin-top:7px}
+ #main .salePOS .billHead,#main .salePOS .billParty{padding-block:7px}
+ #main .salePOS .lines{padding-bottom:4px;margin-bottom:9px}
+ #main .salePOS .entryRow{padding-bottom:6px}
+ #main .billTable .line .itemName .productIcon{width:23px}
+ #main .billTotal{background:var(--mint);color:var(--garden);gap:6px}
+ #main .billTotal b{color:inherit;font-size:21px}
+ #main .saleMethods button{background:var(--surface);color:var(--ink);border-color:var(--field);min-height:55px;font-size:12px}
+ #main .saleMethods [aria-pressed=true]{color:var(--garden);background:var(--mint);border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+ #main .saleMethods [aria-pressed=true]::after{border-color:currentColor}
+ #main .saleActions .btn{min-height:46px;padding:0 7px;font-size:14px;gap:5px}
+ #main .saleActions .printSale{background:var(--quiet);border:1px solid var(--field);color:var(--ink)}
+ #toast.show{z-index:11}
+}
+@media screen and (max-width:680px) and (min-height:651px){
+ #basket:not(:has(.lines input:focus,.itemSearch #results:not([hidden]))) .billFooter{position:sticky;bottom:calc(var(--dock) + 5px);z-index:3}
+ #basket .line,#basket .appendLine{scroll-margin-bottom:330px}
+}
+@media screen and (max-width:385px){
+ #bar .ib,#bar .searchbar{width:29px}
+ #bar{padding-inline:6px;gap:1px}
+ #gardenStatus{font-size:0;padding:6px;gap:0}
+ #main{padding-inline:8px}
+ #main .quick{gap:5px}
+ #main .quick .module{min-height:79px}
+ #main .billTable .productIcon{display:none}
+ #main .billTable .stepper .ib{width:23px}
+ #main .saleActions .btn{font-size:12px}
+ #main .salePOS .billHead{padding:7px}
+ #main .billHead h2>svg{display:none}
+ #main .customerList .tools{gap:4px 8px}
+ .gardenHello{padding:12px}
+}
+@media screen and (max-width:680px){
+ #bar:has([data-a=staffSignIn]) #gardenStatus{display:none}
+ #bar .productSymbols{position:absolute}
+ #main .billTable .stepper input:focus{background:var(--surface)}
+ #main .salePOS .line:focus-within{scroll-margin-bottom:100px}
+ #main .salePOS .billParty .link{font-size:12px}
+ #main .salePOS .billTable .line .lineUnit{background:var(--quiet)}
+ :root[data-night] #main .salePOS .stepper .ib{color:var(--garden)}
+ :root[data-night] #main .salePOS .unitTabs [aria-pressed=true]{background:var(--mint);color:var(--garden)}
+ :root[data-night] #main .primary{background:#116c54}
+ :root[data-night] #main .salePOS .line .lineUnit{color:var(--ink)}
+}
+@media screen and (max-width:365px){
+ #bar:has([data-a=staffSignIn]) .user{display:none}
+ #main .billCommands .btn{font-size:0;width:40px;gap:0}
+ #main .salePOS .billHead .pill{display:none}
+}

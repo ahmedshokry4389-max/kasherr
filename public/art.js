@@ -1,4 +1,12 @@
 // Shared illustrations render offline. Only known artwork IDs enter the SVG.
+export const gardenScene=`<svg aria-hidden="true" class="gardenScene" viewBox="0 0 420 210"><circle cx="228" cy="144" r="137" fill="#ffffff" opacity=".12"/><circle cx="72" cy="44" r="23" fill="#f9ce81"/>
+<path d="M0 180Q85 88 153 147T420 106V210H0" fill="#ffffff" opacity=".2"/>
+<ellipse cx="220" cy="191" rx="192" ry="13" fill="#0e2738" opacity=".15"/>
+<g fill="#8db9a1"><rect x="44" y="84" width="53" height="85" rx="26"/><rect x="345" y="65" width="42" height="92" rx="21"/></g><path stroke="#486459" stroke-width="5" stroke-linecap="round" d="M70 186v-70m295 71V98"/>
+<rect x="125" y="46" width="194" height="143" rx="5" fill="#d7c8b6"/><rect x="110" y="48" width="192" height="141" fill="#f9efdf"/><rect x="106" y="26" width="210" height="38" rx="8" fill="#f5ead4"/><text x="211" y="53" font-size="24" font-weight="900" fill="#274b46" text-anchor="middle">✦</text>
+<rect x="129" y="104" width="91" height="66" rx="3" fill="#426568"/><rect x="236" y="104" width="50" height="85" rx="3" fill="#385257"/><path fill="#a4c7c3" d="M241 109h40v52h-40zM134 109h81v42h-81z"/><path d="M148 143l28-27m-11 27 27-27m59 18 15-15" stroke="white" opacity=".5" stroke-width="5"/><path d="M108 62h206l21 32H88Z" fill="#e8a144"/>
+`+Array.from({length:9},(_,i)=>'<path d="M'+(108+i*23)+' 62h23l'+(i*4.5-16)+' 28q-14 21-27.5 0Z" fill="'+(i%2?'#fff4dc':'#e69b44')+'"/>').join('')+`
+<rect x="96" y="90" width="226" height="10" rx="4" fill="#463422" opacity=".09"/><path d="M211 185v-39m0 25q-32 0-29-24 26 0 29 24m0-8q8-28 24-25 2 20-24 25" stroke="#659272" stroke-width="4" fill="#75ab7c"/><path d="M193 168h36l-5 26h-26" fill="#bd7151"/><rect x="113" y="172" width="64" height="19" rx="4" fill="#b37a44"/><g fill="#eab04b"><circle cx="124" cy="169" r="8"/><circle cx="140" cy="167" r="9"/><circle cx="159" cy="169" r="8"/></g></svg>`
 const groceries=[
  [/زيت|\boil\b/i,'bottle','#f8bb25','#228558'],
  [/مياه|مياة|ماء|water/i,'bottle','#a3dcfa','#277bea'],

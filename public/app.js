@@ -4,7 +4,7 @@ import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
 import {saleRisks,stamp,uid,day,refundQuote,percentageDiscount,total,lineTotal,stats,unitPrice,invoiceLine,stockQty,fitsStock,validInvoiceQty,cartonText,cartonQuantity,fractional,cartonEntry,partyStatement,supplierTotals,storeStatement,supplyProduct,storeTransfer} from './model.js'
 import * as db from './storage.js'
-import {art} from './art.js'
+import {art,gardenScene,productArt,productSymbols} from './art.js'
 import {icons} from './icons.js'
 import {scanBarcode,closeScanner} from './scanner.js'
 import {applyAppearance,appearanceCard,appearanceData,editAppearance,shopMark} from './appearance.js'
@@ -228,6 +228,11 @@ function syncStatus(){
   const detail=!linked?'البيانات على هذا الجهاز':db.pending()?db.pending()+' حركة معلّقة':
     db.status==='offline'?'البيانات محفوظة محليًا':db.status!=='online'?'جارٍ تحديث الأرصدة':
     needsReview?'تم إرسال المقبول · '+needsReview+' للمراجعة':'تم إرسال كل الحركات'
+  const status=$('#gardenStatus')
+  if(status){
+    status.innerHTML=icon(symbol,16)+label
+    status.title=detail
+  }
   target.innerHTML=`${icon(symbol,21)}<div><strong>${label}</strong><small>${detail}</small></div>${icon('chevron-left',14)}`
 }
 function nightButton(){
@@ -236,12 +241,20 @@ function nightButton(){
  return `<button type="button" class="ib night" data-a="night" title="${label}" aria-label="${label}" aria-pressed="${dark}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${dark?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>':'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>'}</svg></button>`
 }
 document.documentElement.toggleAttribute('data-night',localStorage.getItem('baqala-night')==='1')
+function gardenNav(){
+ const tabs=['home','sale','stock','customers'].filter(allowed)
+ return tabs.map(k=>`<button data-a="go" data-id="${k}" ${view===k?'aria-current="page"':''}><span>${icon(nav[k][1],21)}</span>${nav[k][0]}</button>`).join('')+
+  `<button data-a="menu" aria-controls="side" aria-expanded="false" ${tabs.includes(view)?'':'aria-current="page"'}><span>${icon('menu',21)}</span>المزيد</button>`
+}
 function layout(){
+  main.dataset.page=view
+  $('#gardenNav').innerHTML=gardenNav()
   $('#side').innerHTML=`<div class="brand">${shopMark(m.shop)}<div><b>${esc(m.shop.name)}</b><small>نظام إدارة المتجر</small></div>${ib('menu','x','إغلاق القائمة')}</div>
     <nav aria-label="القائمة الرئيسية">${navigation()}</nav>
     <button id="connection" data-a="${admin()?'go':'sync'}" data-id="settings"></button>`
   $('#bar').innerHTML=`<button data-a="menu" class="ib hamburger" aria-controls="side" aria-expanded="${document.body.classList.contains('open')}" aria-label="القائمة">${icon('menu')}</button>
   <b class="mobileBrand">${esc(m.shop.name)}</b>
+  <button class="gardenOnly" id="gardenStatus" data-a="menu" aria-label="حالة المزامنة والقائمة"></button>
   ${!admin()?'':`<button class="searchbar" data-a="search">${icon('search',19)}<span>بحث عن صنف أو فاتورة...</span><kbd dir="ltr">Ctrl K</kbd></button>`}
   <div class="spacer"></div>
   ${has('shifts')&&currentShift()?btn('go','وردية مفتوحة','banknote','shiftFlag','shifts'):''}
@@ -250,6 +263,7 @@ function layout(){
   `}
   ${operator()?ib('logout','log-out','تسجيل الخروج'):freshDevice()?btn('staffSignIn','تسجيل الدخول','users','btn primary'):''}
   <button class="user" data-a="${operator()?'profile':'go'}" data-id="settings"><span class="avatar">${esc((operator()?.name||m.shop.owner)[0])}</span><div><strong>${esc(operator()?.name||m.shop.owner)}</strong><small>${operator()?jobName(operator()):'مدير المتجر'}</small></div>${icon('chevron-down',16)}</button>`
+  $('#bar').insertAdjacentHTML('beforeend',productSymbols())
   syncStatus()
   document.title=m.shop.name+' | '+nav[view][0]
 }
@@ -350,12 +364,24 @@ function costWarning(){
  return `<div class="notice alert costWarning" role="alert">${risks.map(l=>'<strong>'+esc(l.name)+' · '+(l.unknown?'قد يكون السعر أقل من التكلفة. راجع السعر لأن التكلفة مخفية':'سعر البيع بعد الخصم أقل من التكلفة')+'</strong>').join('')}
  <label><input type="checkbox" required name="approveLoss"> راجعت التنبيه وأؤكد إتمام البيع</label></div>`
 }
+function gardenHome(rows){
+ const shift=currentShift(),name=operator()?.name||m.shop.owner
+ const sums=stats(rows),count=rows.filter(r=>r.type==='sale'&&!r.correction&&!r.voided).length
+ const tiles=[['صافي الربح',cash(sums.profit)],['درج الوردية',shift?cash(shift.expected):'مغلق'],['فواتير البيع',count]]
+ const periodName=range==1?'اليوم':'آخر '+Number(range)+' أيام'
+ return `<section class="gardenOnly gardenHome">
+ <button class="gardenHello" data-a="go" data-id="shifts"><span>أهلًا، ${esc(name)}<strong>${shift?'الوردية مفتوحة':'لا توجد وردية مفتوحة'}</strong><small>${shift?'منذ '+time(shift.time):'إدارة الورديات'} ${icon('chevron-left',14)}</small></span>${gardenScene.replace('>✦</text>',()=>'>'+esc(m.shop.name.slice(0,9))+'</text>')}</button>
+ <div class="card gardenStats"><div><span>صافي المبيعات · ${periodName}</span><strong>${cash(sums.sale)}</strong></div>${tiles.map(([label,value])=>`<div>${label}<b>${value}</b></div>`).join('')}</div>
+ <div class="gardenActions">${btn('go','فاتورة بيع','plus','btn primary','sale')+btn('go','فاتورة شراء','shopping-bag','btn ghost','buy')}</div>
+ </section>`
+}
 function home(){
   const rows=inPeriod(m.journal,range)
-  return heading('لوحة التحكم',icon('calendar-days',16)+today(),period()+btn('go','فاتورة بيع جديدة','plus','btn primary','sale'))+
+  return gardenHome(rows)+heading('لوحة التحكم',icon('calendar-days',16)+today(),period()+btn('go','فاتورة بيع جديدة','plus','btn primary','sale'))+
   metrics(rows,true)+dailyStrip()+expiryAlert()+`<div class="sectionTitle"><h2>الوصول السريع</h2></div>
   <div class="grid quick">${modules.map(([key,title,sub,color])=>`<button data-a="go" data-id="${key}" class="module ${color}">
   <div><strong>${title}</strong><small>${sub}</small><span>${icon('arrow-left',16)}</span></div>${art(key)}</button>`).join('')}</div>
+  <button class="gardenOnly gardenLow" data-a="low">${icon(m.low.length?'triangle-alert':'circle-check')} ${m.low.length?'نواقص المخزون · '+m.low.length:'المخزون كافٍ'} ${icon('chevron-left',16)}</button>
   <div class="below">${panel('أحدث الفواتير',btn('go','عرض الكل','','link','reports'),invoiceTable(rows.filter(r=>r.lines&&!r.voided&&!r.correction).slice(0,5),true))}
   ${panel('تنبيهات المخزون '+pill(m.low.length,'red'),btn('low','عرض الكل','','link'),lowList(m.low.slice(0,4)))}</div>`
 }
@@ -437,7 +463,8 @@ function stockTable(){
  const list=showingDeleted()?m.archived.filter(found):goods().filter(p=>filter!=='low'||p.stock<=p.min)
  const exact=query.trim()?byBarcode(query.trim(),list):[]
  return table(['الصنف','الباركود','القسم','الرصيد',...headers],(exact.length?exact:list).map(p=>[
-  stockName(p)+(p.packSize?`<small class="stockPack">الكرتونة = ${packLabel(p)}</small>`:''),
+  '<span class="gardenOnly productIcon">'+productArt(p)+'</span>'+stockName(p)+(p.packSize?`<small class="stockPack">الكرتونة = ${packLabel(p)}</small>`:'')+
+   (count?'':'<button class="gardenOnly stockDetails" type="button" aria-expanded="false">التفاصيل '+icon('chevron-down',15)+'</button>'),
   (esc(p.code)||'—')+(p.packCode?`<small class="stockPack">${esc(p.packCode)} · كرتونة</small>`:''),
   esc(p.category),pill(quantityLabel(p.stock,p.unit),p.stock<=0?'red':'green')+stockBreakdown(p)+(p.stock>0&&p.stock<=p.min?pill('رصيد منخفض','orange'):''),
   ...(count?[qty(p.min),btn('count','تسوية','clipboard-check','link',p.key)]:[...(cost?[cash(p.cost)]:[]),cash(p.price)+(p.wholesale!=null?`<small class="stockPack">جملة ${cash(p.wholesale)}</small>`:''),p.lots.length?btn('expiry',lotBadge(p.lots[0].expiry)||'عرض الدفعات','','link',p.key):'—',stockActions(p)])
@@ -613,8 +640,12 @@ function stock(){
   `<div class="card"><div class="pad tools">${finder()}</div><div id="results">${stockTable()}</div></div>`
  const deleted=!count&&canDeleteProduct()?btn('showDeleted','المحذوفات ('+m.archived.length+')','trash-2','btn ghost'):''
  return heading(count?'جرد المخزون':'المخزون والأصناف',count?'سجّل الكمية الفعلية لمطابقة رصيد كل صنف':m.products.length+' صنف في المتجر',(!count?btn('shortages','مشتريات مقترحة ('+m.low.length+')','shopping-bag','btn ghost'):'')+deleted+(!count&&has('storeBook')?btn('supplyOpen','توريد للمحل','store','btn ghost'):'')+(count||!has('product')?'':btn('edit','إضافة صنف','plus','btn primary')))+
- (count?'':expiryAlert())+`<div class="card"><div class="pad tools">${finder()}<select id="filter">${options([['','كل الأصناف'],['low','مخزون منخفض']],filter)}</select></div><div id="results">${stockTable()}</div></div>`+
+ (count?'':expiryAlert()+stockSummary())+`<div class="card"><div class="pad tools">${finder()}<select id="filter">${options([['','كل الأصناف'],['low','مخزون منخفض']],filter)}</select></div><div id="results">${stockTable()}</div></div>`+
  (count?panel('آخر التسويات','',invoiceTable(m.journal.filter(r=>r.type==='count').slice(0,10))):'')
+}
+function stockSummary(){
+ const unavailable=m.products.filter(p=>p.stock<=0).length
+ return `<div class="card gardenOnly stockSummary"><div>عدد الأصناف<b>${m.products.length}</b></div><div>منخفض<b>${m.low.filter(p=>p.stock>0).length}</b></div><div>غير متوفر<b>${unavailable}</b></div></div>`
 }
 function productStatusDialog(p,archive){
  if(!canDeleteProduct()||!p||!!p.archived===archive)throw Error('راجع حالة الصنف في المخزون')
@@ -649,7 +680,7 @@ function peopleTable(searchOnly=false){
  return table(['الاسم','الهاتف',...amounts,''],m.parties.filter(p=>p.kind===kind()&&found(p)).map(p=>{
   const figures=supplier&&supplierFigures.get(p.key)
   return [
-   btn('statement',esc(p.name),'','link',p.key),esc(p.phone)||'—',
+   '<span class="gardenOnly personIcon">'+esc(p.name[0])+'</span>'+btn('statement',esc(p.name),'','link',p.key),esc(p.phone)||'—',
    ...(supplier?[cash(figures?.purchases??0),cash(figures?.paid??0)]:[]),
    p.advance?pill('رصيد مقدم '+cash(p.advance),'orange'):cash(p.balance),
    '<div class="tools">'+btn('statement','سجل التعاملات','receipt','link',p.key)+oldButton(p)+
@@ -755,11 +786,15 @@ function historyPage(person){
   <div class="tools dates">${field('من تاريخ','historyFrom',historyView.from,'date')}${field('إلى تاريخ','historyTo',historyView.to,'date')}${btn('historyReset','كل التواريخ','','link')}</div>
   <div id="historyResults">${historyResults(person)}</div></section>`
 }
+function accountSummary(supplier){
+ const list=m.parties.filter(p=>p.kind===kind()),due=list.filter(p=>p.balance>0)
+ return `<div class="gardenOnly gardenDue"><div>${supplier?'مستحقات الموردين':'مستحقات على العملاء'}<strong>${cash(due.reduce((sum,p)=>sum+p.balance,0))}</strong><small>${list.length} حساب · ${due.length} برصيد مستحق</small></div>${icon('hand-coins',44)}</div>`
+}
 function people(){
  const person=historyParty()
  if(person)return historyPage(person)
  const supplier=view==='suppliers'
- return heading(nav[view][0],supplier?'اضغط على اسم المورد لعرض سجل التعاملات':'اضغط على اسم العميل لعرض سجل التعاملات',btn('party',supplier?'إضافة مورد':'إضافة عميل','plus','btn primary'))+`<div class="card"><div class="pad">${finder('بحث بالاسم أو الهاتف')}</div><div id="results" class="${supplier?'supplierList':'customerList'}">${peopleTable()}</div></div>`
+ return heading(nav[view][0],supplier?'اضغط على اسم المورد لعرض سجل التعاملات':'اضغط على اسم العميل لعرض سجل التعاملات',btn('party',supplier?'إضافة مورد':'إضافة عميل','plus','btn primary'))+accountSummary(supplier)+`<div class="card"><div class="pad">${finder('بحث بالاسم أو الهاتف')}</div><div id="results" class="${supplier?'supplierList':'customerList'}">${peopleTable()}</div></div>`
 }
 function latestActivity(by){
  const result=new Map()
@@ -968,7 +1003,7 @@ function basketLine(l,i){
  const quantityInput=split?`<input aria-label="الكمية" data-qty="${i}" type="text" dir="ltr" autocomplete="off" title="مثال ¼ أو 1/2 أو 1½" value="${cartonText(l.qty)}">`:
   `<input aria-label="الكمية" type="number" min="${step}" step="${step}" data-qty="${i}" value="${qty(l.qty)}">`
  const equivalent=pack||!isSale()&&unitName(p.unit)!=='قطعة'
- return `<tr class="line"><td class="lineNo">${i+1}</td><td class="lineName"><button class="itemName" data-a="replace" data-id="${i}" title="تغيير الصنف"><strong>${stockName(p,l.name)}</strong>${icon('chevron-down',15)}</button>${equivalent?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}${isSale()?saleWarning(p,l):''}</td><td data-label="الوحدة">${selector}</td>
+ return `<tr class="line"><td class="lineNo">${i+1}</td><td class="lineName"><button class="itemName" data-a="replace" data-id="${i}" title="تغيير الصنف"><span class="gardenOnly productIcon">${productArt(p)}</span><strong>${stockName(p,l.name)}</strong>${icon('chevron-down',15)}</button>${equivalent?`<small class="equivalent">يعادل ${quantityLabel(stockQty(l),l.baseUnit||l.unit)}</small>`:''}${isSale()?saleWarning(p,l):''}</td><td data-label="الوحدة">${selector}</td>
   <td data-label="الكمية"><div class="stepper">${ib('inc','plus','زيادة',i)}${quantityInput}${ib('dec','minus','تقليل',i)}</div></td>
   <td data-label="سعر الوحدة"><input aria-label="سعر الوحدة" type="number" step=".01" min="0" ${isSale()&&!has('price')?'readonly':''} data-price="${i}" value="${l.price/100}"></td>
   <td class="lineRemove">${ib('remove','trash-2','حذف',i)}</td></tr>`
@@ -1069,8 +1104,8 @@ function basket(){
  <div class="entryRow"><div class="entryTools">${unitSwitcher()}${btn('scan','مسح باركود','scan-barcode','btn scanBtn')}</div></div>
  <div class="lines"><table class="billTable">
  <thead><tr><th scope="col">م</th><th scope="col">الصنف</th><th scope="col">الوحدة</th><th scope="col">الكمية</th><th scope="col">سعر الوحدة</th><th scope="col" aria-label="حذف"></th></tr></thead>
- <tbody>${items.map(basketLine).join('')}${itemEntry(items.length)}</tbody></table>
- <button type="button" class="btn ghost appendLine" data-a="appendLine" ${items.length?'':'hidden'}>${icon('plus',17)} إضافة</button></div>
+ <tbody>${items.map(basketLine).join('')}${itemEntry(items.length)}</tbody></table></div>
+ <div class="billFooter"><button type="button" class="btn ghost appendLine" data-a="appendLine" ${items.length?'':'hidden'}>${icon('plus',17)} إضافة</button>
  <div class="checkout"><div class="billSubtotal"><span>إجمالي الأصناف</span><strong id="itemsTotal">${cash(gross)}</strong>
  ${old?`<span>الخصم <b id="oldDiscount">${old.sum?cash(invoiceDiscount()):'—'}</b></span>`:canDiscount()||discountInput()?`<label>خصم<select id="discountType" aria-label="نوع الخصم">${options([['amount','جنيه'],['percent','٪']],percentMode()?'percent':'amount')}</select>
  <input aria-label="${percentMode()?'نسبة خصم الفاتورة':'خصم الفاتورة بالجنيه'}" id="saleDiscount" type="number" min="0" step=".01" max="${percentMode()?100:gross/100}" value="${discountInput()/100}" ${items.length?'':'disabled'}></label>`:''}</div>
@@ -1079,7 +1114,7 @@ function basket(){
  ${old?`<div class="methodTitle">المتبقي على الحساب</div><div class="saleMethods"><b id="oldBalance">${oldBalance()}</b></div>`:'<div class="methodTitle">طريقة الدفع</div>'+paymentSwitch()}<small id="saleIssue" role="status">${problem}</small>
  <div class="saleActions"><button type="button" class="btn finishSale" data-a="checkout" ${disable?'disabled':''}>${icon('circle-check')}${isSale()?'إتمام البيع':'إتمام الشراء'}</button>
  <button type="button" class="btn printSale" data-a="checkout" data-id="print" ${disable?'disabled':''}>${icon('printer',18)}${isSale()?'بيع وطباعة':'شراء وطباعة'}</button>
- ${items.length?ib('clear','trash-2','إلغاء الفاتورة'):''}</div></div>`
+ ${items.length?ib('clear','trash-2','إلغاء الفاتورة'):''}</div></div></div>`
 }
 function pos(){
  return `<div class="salePOS ${isSale()?'':'purchasePOS'}"><div class="card basket" id="basket">${basket()}</div></div>`
@@ -1098,7 +1133,8 @@ function positionItems(){
  if(!box||box.hidden)return
  const bounds=box.parentElement.getBoundingClientRect()
  const top=window.visualViewport?.offsetTop||0
- const above=bounds.top-top,below=top+(window.visualViewport?.height||innerHeight)-bounds.bottom
+ const dock=$('#gardenNav')?.offsetHeight||0
+ const above=bounds.top-top,below=top+(window.visualViewport?.height||innerHeight)-bounds.bottom-dock
  const upward=below<Math.min(320,innerHeight*.4)&&above>below
  box.classList.toggle('above',upward)
  box.style.maxHeight=Math.max(72,Math.min(320,innerHeight*.4,(upward?above:below)-12))+'px'
@@ -1887,7 +1923,7 @@ async function action(a,id){
   return previewRefund()
  case 'menu':{
   const open=document.body.classList.toggle('open')
-  $('.hamburger').setAttribute('aria-expanded',String(open))
+  for(const toggle of document.querySelectorAll('[aria-controls=side]'))toggle.setAttribute('aria-expanded',String(open))
   if(open)($('#side .active')||$('#side .nav'))?.focus()
   else $('.hamburger').focus()
   return
@@ -2027,6 +2063,10 @@ async function action(a,id){
 document.addEventListener('click',ev=>{
  const el=ev.target.closest('[data-a]')
  if(el)action(el.dataset.a,el.dataset.id||'').catch(showError)
+})
+main.addEventListener('click',e=>{
+ const toggle=e.target.closest('.stockDetails')
+ if(toggle)toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true'))
 })
 document.addEventListener('input',e=>{
  if(e.target.closest('#cancelSupply'))return
@@ -2436,6 +2476,8 @@ function employeeFields(local=false){
 }
 function loginPage(){
  resetSession()
+ delete main.dataset.page
+ $('#gardenNav').replaceChildren()
  document.body.classList.add('locked')
  $('#bar').replaceChildren()
  $('#side').replaceChildren()

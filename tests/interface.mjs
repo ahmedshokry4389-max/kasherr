@@ -41,7 +41,7 @@ async function checkTheme(pageId,night){
   const failures=[]
   if(document.documentElement.hasAttribute('data-night')!==night)failures.push('theme')
   const background=getComputedStyle(document.documentElement).backgroundColor
-  if(background!==(night?'rgb(16, 25, 37)':'rgb(213, 213, 213)'))failures.push(background)
+  if(background!==(night?'rgb(16, 25, 37)':innerWidth<=680?'rgb(233, 241, 237)':'rgb(213, 213, 213)'))failures.push(background)
   const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
   const luminance=color=>{
    ctx.fillStyle=color
@@ -273,7 +273,11 @@ try{
      assert.equal(await page.innerText('#netTotal'),sum)
     }
     assert.equal(await page.locator('.billTable [data-label="الإجمالي"]').count(),0)
-    assert.equal(await page.locator('.billTable th:first-child').first().evaluate(el=>getComputedStyle(el).borderInlineEndWidth),'2px')
+    if(width<=680){
+     assert.equal(await page.isVisible('.billTable th:first-child'),false)
+     assert.equal(await page.isVisible('#gardenNav [aria-current=page]'),true)
+     assert.equal(await page.isVisible('.saleActions .finishSale'),true)
+    }else assert.equal(await page.locator('.billTable th:first-child').first().evaluate(el=>getComputedStyle(el).borderInlineEndWidth),'2px')
     assert.equal(await page.locator('.billTable .line').evaluateAll(rows=>rows.every((r,i)=>{
      const cells=[r.querySelector('.itemName'),r.querySelector('[data-qty]'),r.querySelector('[data-price]')]
      const rects=cells.map(n=>n.getBoundingClientRect())
@@ -284,6 +288,7 @@ try{
    if(width===1366||width===360)await capture(id+'-'+width,id==='home'&&width===360)
    if(width===768&&['stock','suppliers','reports'].includes(id))await capture(id+'-'+width)
    if(id==='stock'&&(width===1366||width===360)){
+    if(width===360)await page.locator('.stockDetails').first().click()
     await page.locator('main td [data-a=edit]').first().click()
     await checkWidth(width+' product dialog')
     await capture('edit-'+width)
