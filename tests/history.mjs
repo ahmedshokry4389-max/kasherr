@@ -36,9 +36,16 @@ try{
   assert.equal(await page.locator('#modal input:visible').count(),2)
   await page.fill('#modal [name=amount]',sale?'45':'12')
   await page.fill('#modal [name=invoiceDate]','2020-05-15')
+  const note='مرجع <123>\nفاتورة سابقة'
+  if(sale)await page.fill('#modal textarea[name=note]',note)
   await submit()
   await page.waitForSelector('.receipt.invoice')
   assert.match(await page.innerText('.receipt.invoice'),/2020-05-15/)
+  if(sale)assert.ok((await page.textContent('.invoiceNote')).includes(note))
+  else assert.equal(await page.locator('.invoiceNote').count(),0)
+  const downloaded=page.waitForEvent('download')
+  await page.click('#modal [data-a=pdf]')
+  assert.equal(await (await downloaded).failure(),null)
   const result=await page.evaluate(async k=>{
    const m=(await import('/storage.js')).snapshot()
    return [m.people.get(k).balance,m.goods.get('p').stock,[...m.shifts.values()][0].expected]

@@ -78,6 +78,20 @@ export function documentPdf(doc){
   if(y+76+reserve>1632){finish();start()}
   row(r,false,i)
  })
+ if(doc.note){
+  font(22,600)
+  let line='ملاحظات ·'
+  for(const word of doc.note.split(/\s+/)){
+   if(ctx.measureText(line+' '+word).width>1080){
+    label(line,1170,y+32,1080,'#203950')
+    y+=38
+    line=''
+   }
+   line=line?line+' '+word:word
+  }
+  label(line,1170,y+32,1080,'#203950')
+  y+=38
+ }
  if(doc.ledgerTotal)row(doc.ledgerTotal,false,0,true)
  else if(y+doc.totals.length*58+24>1620){finish();start()}
  y+=24

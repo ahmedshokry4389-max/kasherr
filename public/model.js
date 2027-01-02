@@ -83,7 +83,8 @@ function validHistory(e){
  const created=new Date(e.time-offset*60000)
  return e.v===2&&str(e.party)&&!e.shift&&str(e.invoiceDate)&&validDate(e.invoiceDate)&&
    e.invoiceDate>='1970-01-01'&&Number.isFinite(+created)&&e.invoiceDate<created.toISOString().slice(0,10)&&
-   (e.type==='pastInvoice'?num(e.amount)&&e.amount>0&&e.lines===undefined&&e.paid===undefined:
+   (e.type==='pastInvoice'?num(e.amount)&&e.amount>0&&e.lines===undefined&&e.paid===undefined&&
+     (e.note===undefined||typeof e.note==='string'&&e.note.length<=300):
     ['cash','partial','credit'].includes(e.method)&&total(e.lines)>(e.discount||0))
 }
 export const cashTypes=['sale','buy','payment','expense','refund','invoiceTrash']
@@ -672,6 +673,7 @@ function apply(m,e,verify){
     ensure(person,'الحساب غير موجود')
     ensure(!m.invoices.has(e.id),'تم حفظ الفاتورة بالفعل')
     Object.assign(row,{type:person.kind==='customer'?'sale':'buy',party:e.party,sum:e.amount,paid:0,amountOnly:true,lines:[],returned:[],credited:0})
+    if(e.note?.trim())row.note=e.note.trim()
     adjust(person,e.amount)
     m.invoices.set(e.id,row)
     m.hasAmountOnly=true

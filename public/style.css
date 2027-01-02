@@ -507,6 +507,8 @@ dialog .total{margin:16px 0;border-radius:12px}
 .invoiceMeta div:nth-child(2) bdi{white-space:nowrap}
 .invoiceMeta div:nth-child(even){text-align:left}
 .invoiceReturn{padding-bottom:12px}
+[data-form="oldInvoice"] textarea{display:block;width:100%;resize:vertical;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--field);border-radius:9px;padding:9px 12px}
+.invoiceNote{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:12px}
 .invoiceItems{font-size:14px;white-space:normal;table-layout:fixed;text-align:center}
 .invoiceItems :is(td,th){padding:12px 6px;color:inherit;font-size:inherit;border-bottom:1px solid var(--line);line-height:1.55}
 .invoiceItems th{background:var(--tone-soft);color:var(--tone-ink);font-weight:800}
