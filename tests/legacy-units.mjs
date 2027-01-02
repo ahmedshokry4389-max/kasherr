@@ -56,8 +56,8 @@ try{
    await nav(k)
    const tr=page.locator('#results tbody tr').first()
    assert.equal(await tr.locator('td:first-child .stockPack').innerText(),'الكرتونة = 12 قطعة')
-   assert.equal(await tr.locator('td:nth-child(4) .pill').innerText(),'129 قطعة')
-   assert.equal(await tr.locator('td:nth-child(4) .stockPack').innerText(),'10 كراتين + 9 قطع')
+   assert.equal(await tr.locator('td:nth-child(4) .pill').innerText(),'10 كراتين + 9 قطع')
+   assert.doesNotMatch(await tr.locator('td:nth-child(4)').innerText(),/129 قطعة/)
    assert.match(await tr.locator('td:nth-child(2)').innerText(),/12121.*11111/s)
    await shot(k)
  }

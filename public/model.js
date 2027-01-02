@@ -73,7 +73,7 @@ export const day=time=>{
   const d=new Date(time)
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
 }
-export const stamp=(type,data)=>({v:2,...data,type,id:uid(),time:Date.now()})
+export const stamp=(type,data)=>({v:2,...data,...(type==='storeBook'&&data.kind==='supply'?{trackShop:true}:{}),type,id:uid(),time:Date.now()})
 // Keep the signed entry timestamp for auditing. The document date is a calendar
 // day, independent of the terminal's timezone and of the active cash drawer.
 export const historical=e=>e.type==='pastInvoice'||['sale','buy'].includes(e.type)&&e.invoiceDate!==undefined
@@ -171,7 +171,7 @@ export function storeStatement(entries){
  let opening=0,supply=0,sold=0
  const history=rows.map(r=>{
   if(r.kind==='opening')opening=r.amount
-  else if(r.kind==='supply')supply+=r.amount
+  else if(r.kind==='supply'||r.kind==='shopOpening')supply+=r.amount
   else sold+=r.amount
   return {...r,balance:opening+supply-sold}
  })
@@ -200,6 +200,16 @@ function applySupply(m,e,row,prev){
   return transfer
  })
  const updated=new Map(items.map(l=>[l.key,l]))
+ // Historical invoices predate quantity tracking. Preserve their policy on revision.
+ row.trackShop=prev?!!prev.trackShop:e.trackShop===true
+ const balances=new Map()
+ if(row.trackShop)for(const key of new Set([...prior.keys(),...updated.keys()])){
+  const p=m.goods.get(key),old=prior.get(key)?.line,next=updated.get(key)
+  ensure(p&&!p.archived,'استرجع الصنف المحذوف من المخزون أولًا')
+  const value=(p.shopStock||0)+(next?next.qty*next.factor:0)-(old?old.qty*old.factor:0)
+  ensure(Number.isSafeInteger(value)&&value>=0,'راجع رصيد الصنف في المحل · '+p.name)
+  balances.set(p,value)
+ }
  // Validate the whole revision before changing any quantity.
  for(const [key,{line,lots}] of prior){
   const p=m.goods.get(key)
@@ -217,6 +227,7 @@ function applySupply(m,e,row,prev){
   return after>before?retained.concat(take(m.goods.get(l.key),after-before)):retained
  })
  row.invoiceId=prev?.invoiceId||prev?.id||e.id
+ for(const [p,value] of balances)p.shopStock=value
  row.items=items
  if(!e.items&&!e.cancelled)Object.assign(row,items[0])
  if(e.cancelled)Object.assign(row,{cancelled:true,items:prev.items,businessDay:prev.businessDay})
@@ -302,6 +313,7 @@ export function valid(e){
     case 'shop':return str(e.name)&&str(e.owner)&&(e.appearance===undefined||validAppearance(e.appearance))
     case 'productStatus':return str(e.key)&&str(e.rev)&&typeof e.archived==='boolean'
     case 'product':return str(e.key)&&str(e.name)&&str(e.unit)&&str(e.category)&&
+      (e.location===undefined||e.location==='warehouse'||e.location==='shop'&&str(e.businessDay)&&validDate(e.businessDay))&&
       (e.v!==2||/\p{L}/u.test(e.unit)&&validQty(e.unit,e.open)&&validQty(e.unit,e.min))&&
       typeof e.code==='string'&&e.code.length<=100&&[e.price,e.cost,e.min,e.open].every(num)&&validPackaging(e)
     case 'party':return str(e.key)&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=100&&['customer','supplier'].includes(e.kind)
@@ -421,6 +433,7 @@ function getShift(m,e){
 const lotOrder=(a,b)=>(a.expiry||'9999-12-31').localeCompare(b.expiry||'9999-12-31')
 function receive(p,lot){
   if(!lot.qty)return
+  if(p.location==='shop')p.warehouseTracked=true
   const deficit=Math.min(lot.qty,Math.max(0,-p.stock))
   p.stock+=lot.qty
   if(deficit===lot.qty)return
@@ -492,17 +505,45 @@ function saveSalePrices(m,e){
     m.versions.set(id,{id,key,unit,price,wholesale,packSize,packPrice,packWholesale})
   }
 }
-function product(m,e){
+function addShopOpening(m,e,operator){
+  ensure(!m.staff.size||can(m.staff.get(e.actor),'storeBook'),'تحتاج صلاحية حساب المحل')
+  ensure(str(e.businessDay)&&validDate(e.businessDay),'راجع تاريخ رصيد المحل')
+  if(!e.open)return
+  const pack=e.entryUnit==='كرتونة',qty=pack?e.open/e.packSize:e.open
+  const amount=lineTotal(unitPrice(e,pack,true),qty)
+  ensure(num(amount)&&amount>0,'راجع سعر البيع لحساب قيمة رصيد المحل')
+  const row={kind:'shopOpening',id:e.id,businessDay:e.businessDay,name:e.name,amount,qty,unit:pack?'كرتونة':e.unit,operator,time:e.time,note:''}
+  const rows=m.storeBook
+  ensure(!rows.length||rows[0].businessDay<=row.businessDay,'تاريخ الصنف قبل بداية حساب المحل')
+  const balance=(m.bookBalance??storeStatement(rows).balance)+amount
+  ensure(Number.isSafeInteger(balance),'تجاوزت قيمة المحل الحد المسموح')
+  if(!rows.length)rows.push({...row,id:'start-'+e.id,kind:'opening',name:'بضاعة البداية',amount:0,qty:0})
+  rows.push(row)
+  m.bookLastDay=m.bookLastDay?([m.bookLastDay,row.businessDay].sort().pop()):storeStatement(rows).history.at(-1).businessDay
+  m.bookBalance=balance
+}
+export const inWarehouse=p=>p.location!=='shop'||!!p.warehouseTracked||p.stock!==0
+function product(m,e,operator){
   const prev=m.goods.get(e.key)
   ensure(!prev?.archived,'الصنف محذوف. استرجعه قبل التعديل')
   for(const code of [e.code,e.packCode]){
     if(code)ensure(!m.goods.get(m.codes.get(code))?.archived,'الباركود يخص صنفًا محذوفًا. استرجع الصنف من المخزون')
   }
   const p={...e,stock:prev?.stock??0,lots:prev?.lots||[]}
+  delete p.shopStock
+  delete p.warehouseTracked
+  if(prev){
+    p.location=prev.location
+    if(prev.shopStock!=null)p.shopStock=prev.shopStock
+    if(prev.warehouseTracked)p.warehouseTracked=true
+  }else if(e.location==='shop'){
+    addShopOpening(m,e,operator)
+    p.shopStock=e.open
+  }
   // The archive flag is projection state, never an editable product property.
   delete p.archived
   delete p.statusRev
-  if(prev?.stock&&prev.unit!==e.unit&&e.v===2&&/\p{L}/u.test(prev.unit))throw Error('لا يمكن تغيير وحدة صنف له رصيد. أنشئ صنفًا جديدًا بالوحدة المطلوبة')
+  if((prev?.stock||prev?.shopStock)&&prev.unit!==e.unit&&e.v===2&&/\p{L}/u.test(prev.unit))throw Error('لا يمكن تغيير وحدة صنف له رصيد. أنشئ صنفًا جديدًا بالوحدة المطلوبة')
   for(const k of ['code','packCode']){
     if(prev?.[k])m.codes.delete(prev[k])
     if(p[k]&&m.codes.has(p[k])){
@@ -513,7 +554,7 @@ function product(m,e){
   for(const c of [p.code,p.packCode])if(c)m.codes.set(c,p.key)
   if(!prev){
     const value=e.entryUnit==='كرتونة'?e.packCost*(e.open/(1000*e.packSize)):lineTotal(e.cost,e.open)
-    receive(p,{qty:e.open,value,expiry:e.expiry||'',source:e.id})
+    if(p.location!=='shop')receive(p,{qty:e.open,value,expiry:e.expiry||'',source:e.id})
   }
   else{
     if(prev.cost!==p.cost)for(const l of p.lots)l.value=lineTotal(p.cost,l.qty)
@@ -685,11 +726,11 @@ function apply(m,e,verify){
       m.shop=e.appearance||!m.shop.appearance?e:{...e,appearance:m.shop.appearance}
       return
     }
-    case 'product':return product(m,e)
+    case 'product':return product(m,e,operator)
     case 'productStatus':{
       const p=goods.get(e.key)
       ensure(p&&(p.statusRev||p.id)===e.rev&&!!p.archived!==e.archived,'تغيّرت حالة الصنف. راجع المخزون')
-      ensure(!e.archived||p.stock===0,'لا يمكن حذف الصنف قبل تسوية رصيده إلى صفر')
+      ensure(!e.archived||p.stock===0&&!p.shopStock,'لا يمكن حذف الصنف قبل تسوية رصيده إلى صفر')
       p.archived=e.archived
       p.statusRev=e.id
       return audit(m,e,p.name,[['productStatus',e.archived?'نشط':'محذوف',e.archived?'محذوف':'نشط']])
@@ -896,7 +937,7 @@ export function reindex(m){
     else m.products.push(p)
   }
   m.parties=[...m.people.values()]
-  m.low=m.products.filter(p=>p.stock<=p.min).sort((a,b)=>a.stock-b.stock)
+  m.low=m.products.filter(p=>inWarehouse(p)&&p.stock<=p.min).sort((a,b)=>a.stock-b.stock)
   return m
 }
 export function appendEvent(m,e,verify){

@@ -391,6 +391,7 @@ dialog .total{margin:16px 0;border-radius:12px}
  .scroll,.card{overflow:visible}
  th,td{padding:5px;white-space:normal;font-size:11px}
 }
+.card #results td[data-col="الرصيد"] .pill{white-space:normal;max-width:100%;overflow-wrap:anywhere;text-align:center}
 .debtBody{padding:16px}
 .debtRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-bottom:var(--grid-rule)}
 .debtRow>div:first-child{flex:1;min-width:120px;overflow-wrap:anywhere}

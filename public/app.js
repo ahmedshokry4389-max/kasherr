@@ -1,4 +1,5 @@
 import {documentPdf,saveFile} from './documents.js'
+import {inWarehouse} from './model.js'
 import {can,canManage,isAdmin,permissions,presets,groups,rules,rights,jobName} from './access.js'
 import {canReadRow} from './scope.js'
 import {credentials,unlock} from './auth.js'
@@ -446,9 +447,9 @@ const showingDeleted=()=>view==='stock'&&filter==='archived'&&canDeleteProduct()
 function stockActions(p){
  if(p.archived)return btn('restoreProduct','استرجاع','rotate-ccw','link',p.key)
  return '<div class="stockActions">'+
-  (has('storeBook')&&m.storeBook.length&&p.stock>0?btn('moveToStore','نقل للمحل','store','link moveToStore',p.key):'')+
+  (filter!=='shop'&&has('storeBook')&&m.storeBook.length&&p.stock>0?btn('moveToStore','نقل للمحل','store','link moveToStore',p.key):'')+
   (has('product')?ib('edit','pencil','تعديل',p.key):'')+
-  (has('waste')&&p.stock>0?btn('waste','تالف / هالك','','link danger',p.key):'')+
+  (filter!=='shop'&&has('waste')&&p.stock>0?btn('waste','تالف / هالك','','link danger',p.key):'')+
   (canDeleteProduct()?btn('deleteProduct','حذف','trash-2','link danger',p.key):'')+'</div>'
 }
 function stockName(p,name=p?.name,current=false){
@@ -457,17 +458,31 @@ function stockName(p,name=p?.name,current=false){
  const label=(current?'حاليًا · ':'')+status
  return `<em class="stockName${status==='متوفر'?'':' out'}" data-status="${label}" title="${label}">${esc(name)}</em>`
 }
+const stockPlaces=[['warehouse','المخازن'],['shop','المحل']]
+function stockBalances(p,count){
+ const badge=(n,place)=>pill((place?place+' · ':'')+stockBreakdown(p,n),n<=0?'red':'green')
+ if(!count&&filter==='shop')return badge(p.shopStock,'المحل')
+ const showShop=!count&&p.shopStock!=null&&filter!=='warehouse'&&filter!=='low'
+ return ((count||inWarehouse(p)||!showShop)?badge(p.stock,showShop?'المخازن':'')+(p.stock>0&&p.stock<=p.min?pill('رصيد منخفض','orange'):''):'')+
+   (showShop?'<div>'+badge(p.shopStock,'المحل')+'</div>':'')
+}
+function stockQuote(p,sale){
+ const pack=!!p.packSize,bulk=sale?unitPrice(p,pack,true,true):null
+ return cash(unitPrice(p,pack,sale))+'<small class="stockPack">'+(pack?'للكرتونة':'للوحدة')+'</small>'+
+  (bulk!=null?`<small class="stockPack">جملة ${cash(bulk)}</small>`:'')
+}
 function stockTable(){
  const count=view==='counts',cost=has('buy')||has('product')
  const headers=count?['الحد الأدنى','']:[...(cost?['التكلفة']:[]),'قطاعي / جملة','الصلاحية','']
- const list=showingDeleted()?m.archived.filter(found):goods().filter(p=>filter!=='low'||p.stock<=p.min)
+ const list=showingDeleted()?m.archived.filter(found):goods().filter(p=>filter==='low'?inWarehouse(p)&&p.stock<=p.min:filter==='shop'?p.shopStock!=null:filter==='warehouse'?inWarehouse(p):true)
+ const nameFor=p=>stockName(!count&&filter==='shop'?{...p,stock:p.shopStock}:!count&&!filter&&p.shopStock?{...p,stock:Math.max(p.stock,p.shopStock)}:p)
  const exact=query.trim()?byBarcode(query.trim(),list):[]
  return table(['الصنف','الباركود','القسم','الرصيد',...headers],(exact.length?exact:list).map(p=>[
-  '<span class="gardenOnly productIcon">'+productArt(p)+'</span>'+stockName(p)+(p.packSize?`<small class="stockPack">الكرتونة = ${packLabel(p)}</small>`:'')+
+  '<span class="gardenOnly productIcon">'+productArt(p)+'</span>'+nameFor(p)+(p.packSize?`<small class="stockPack">الكرتونة = ${packLabel(p)}</small>`:'')+
    (count?'':'<button class="gardenOnly stockDetails" type="button" aria-expanded="false">التفاصيل '+icon('chevron-down',15)+'</button>'),
   (esc(p.code)||'—')+(p.packCode?`<small class="stockPack">${esc(p.packCode)} · كرتونة</small>`:''),
-  esc(p.category),pill(quantityLabel(p.stock,p.unit),p.stock<=0?'red':'green')+stockBreakdown(p)+(p.stock>0&&p.stock<=p.min?pill('رصيد منخفض','orange'):''),
-  ...(count?[qty(p.min),btn('count','تسوية','clipboard-check','link',p.key)]:[...(cost?[cash(p.cost)]:[]),cash(p.price)+(p.wholesale!=null?`<small class="stockPack">جملة ${cash(p.wholesale)}</small>`:''),p.lots.length?btn('expiry',lotBadge(p.lots[0].expiry)||'عرض الدفعات','','link',p.key):'—',stockActions(p)])
+  esc(p.category)+'<small class="stockPack">'+(inWarehouse(p)?'المخازن':'')+(p.shopStock!=null?(inWarehouse(p)?' / ':'')+'المحل':'')+'</small>',stockBalances(p,count),
+  ...(count?[stockBreakdown(p,p.min),btn('count','تسوية','clipboard-check','link',p.key)]:[...(cost?[stockQuote(p,false)]:[]),stockQuote(p,true),filter!=='shop'&&p.lots.length?btn('expiry',lotBadge(p.lots[0].expiry)||'عرض الدفعات','','link',p.key):'—',stockActions(p)])
  ]))
 }
 function currentSupply(id){
@@ -640,7 +655,7 @@ function stock(){
   `<div class="card"><div class="pad tools">${finder()}</div><div id="results">${stockTable()}</div></div>`
  const deleted=!count&&canDeleteProduct()?btn('showDeleted','المحذوفات ('+m.archived.length+')','trash-2','btn ghost'):''
  return heading(count?'جرد المخزون':'المخزون والأصناف',count?'سجّل الكمية الفعلية لمطابقة رصيد كل صنف':m.products.length+' صنف في المتجر',(!count?btn('shortages','مشتريات مقترحة ('+m.low.length+')','shopping-bag','btn ghost'):'')+deleted+(!count&&has('storeBook')?btn('supplyOpen','توريد للمحل','store','btn ghost'):'')+(count||!has('product')?'':btn('edit','إضافة صنف','plus','btn primary')))+
- (count?'':expiryAlert()+stockSummary())+`<div class="card"><div class="pad tools">${finder()}<select id="filter">${options([['','كل الأصناف'],['low','مخزون منخفض']],filter)}</select></div><div id="results">${stockTable()}</div></div>`+
+ (count?'':expiryAlert()+stockSummary())+`<div class="card"><div class="pad tools">${finder()}<select id="filter" aria-label="تصفية الأصناف">${options([['','كل الأصناف'],...stockPlaces,['low','مخزون منخفض']],filter)}</select></div><div id="results">${stockTable()}</div></div>`+
  (count?panel('آخر التسويات','',invoiceTable(m.journal.filter(r=>r.type==='count').slice(0,10))):'')
 }
 function stockSummary(){
@@ -649,8 +664,8 @@ function stockSummary(){
 }
 function productStatusDialog(p,archive){
  if(!canDeleteProduct()||!p||!!p.archived===archive)throw Error('راجع حالة الصنف في المخزون')
- const details=`<h3>${esc(p.name)}</h3><p>${p.code?'الباركود '+esc(p.code)+' · ':''}الرصيد ${quantityLabel(p.stock,p.unit)}</p>`
- if(archive&&p.stock!==0)return dialog('تعذّر حذف الصنف',details+
+ const details=`<h3>${esc(p.name)}</h3><p>${p.code?'الباركود '+esc(p.code)+' · ':''}المخازن ${stockBreakdown(p)}${p.shopStock!=null?' · المحل '+stockBreakdown(p,p.shopStock):''}</p>`
+ if(archive&&(p.stock!==0||p.shopStock))return dialog('تعذّر حذف الصنف',details+
   '<p>يمكن حذف الصنف عندما يصبح رصيده صفرًا. راجع الكمية الفعلية في الجرد.</p><div class="actions">'+btn('close','إغلاق','','btn ghost')+'</div>')
  const note=archive?'سيختفي الصنف من المخزون والبيع والشراء. تظل الفواتير القديمة محفوظة، ويمكنك استرجاع الصنف من المحذوفات.':'سيظهر الصنف في المخزون والبيع والشراء بنفس بياناته.'
  dialog(archive?'حذف الصنف؟':'استرجاع الصنف؟',details+`<p>${note}</p>
@@ -867,7 +882,7 @@ function expenseDialog(key){
   ${number('قيمة المصروف بالجنيه','amount','','.01','.01')}${reuse}</div>`,'expense','حفظ المصروف')
  if(preset)modal.querySelector('[name=amount]').focus()
 }
-const bookKinds={opening:'بضاعة البداية',supply:'توريد من المخزن',shift:'وردية'}
+const bookKinds={opening:'بضاعة البداية',shopOpening:'رصيد صنف جديد',supply:'توريد من المخزن',shift:'وردية'}
 function debtActions(a){
  return btn('debtAdd','إضافة دين','plus','link',a.key)+(a.balance?btn('debtPay','سداد','wallet','link',a.key):'')
 }
@@ -918,26 +933,26 @@ function storeBook(){
  ${btn('bookEntry','تسجيل قيمة البداية','plus','btn primary','opening')}
  <small>قيمة البداية لا تخصم من المخزن. مبيعات الورديات مستقلة عن فواتير الكاشير.</small></section>`+debtPanel()
  const {opening,supply,sold,balance,history}=storeStatement(m.storeBook)
- const tiles=[['قيمة البداية',opening,'store','blue'],['توريدات المخزن',supply,'boxes','purple'],['مبيعات الورديات',sold,'shopping-cart','orange'],['البضاعة المتبقية',balance,'wallet','green']]
+ const tiles=[['قيمة البداية',opening,'store','blue'],['التوريدات والإضافات',supply,'boxes','purple'],['مبيعات الورديات',sold,'shopping-cart','orange'],['البضاعة المتبقية',balance,'wallet','green']]
  const rows=history.filter(r=>!bookDay||r.businessDay===bookDay).reverse()
  const shifts=rows.filter(r=>r.kind==='shift')
  const sales=shifts.reduce((a,r)=>a+r.amount,0)
- const incoming=rows.filter(r=>r.kind==='supply').reduce((a,r)=>a+r.amount,0)
+ const incoming=rows.filter(r=>r.kind==='supply'||r.kind==='shopOpening').reduce((a,r)=>a+r.amount,0)
  const filter=`<div class="tools"><label for="bookDay">التاريخ</label><input aria-label="تاريخ حركات المحل" type="date" id="bookDay" value="${esc(bookDay)}" max="${daysAgo(0)}">
  ${btn('bookFilter','اليوم','','link','today')}${btn('bookFilter','الكل','','link','all')}</div>`
  const entries=rows.slice(0,bookLimit).map(r=>{
-  const shift=r.kind==='shift',transfer=r.kind==='supply'
+  const shift=r.kind==='shift',transfer=r.kind==='supply',added=r.kind==='shopOpening'
   const desc=r.items?btn('supplyReceipt','عرض الفاتورة '+esc(short(r.invoiceId||r.id)),'','link',r.id):transfer?`<small>${quantityLabel(r.qty,r.unit)} × ${cash(r.price)}${r.carton?' · '+r.factor+' قطعة بالكرتونة':''}</small>`:''
   return [`<bdi>${esc(r.businessDay)}</bdi><small>${esc(r.operator)} · ${time(r.time)}</small>`,
-    pill(bookKinds[r.kind],shift?'orange':transfer?'purple':'blue')+(shift||transfer?' '+esc(r.name):'')+desc+(r.note?'<small>'+esc(r.note)+'</small>':''),
-    shift?'—':cash(r.amount),shift?cash(r.amount):'—','<strong>'+cash(r.balance)+'</strong>',...(admin()?[transfer?'':ib('bookEdit','pencil','تعديل',r.id)]:[])]
+    pill(bookKinds[r.kind],shift?'orange':transfer?'purple':'blue')+(shift||transfer||added?' '+esc(r.name):'')+(added?'<small>'+quantityLabel(r.qty,r.unit)+'</small>':desc)+(r.note?'<small>'+esc(r.note)+'</small>':''),
+    shift?'—':cash(r.amount),shift?cash(r.amount):'—','<strong>'+cash(r.balance)+'</strong>',...(admin()?[transfer||added?'':ib('bookEdit','pencil','تعديل',r.id)]:[])]
  })
  return title+`<div class="grid metrics">${tiles.map(([label,n,i,c])=>`<div class="card metric ${c}"><div class="metricTop"><span class="badge">${icon(i)}</span>${label}</div>
  <div class="metricRow"><b>${cash(n)}</b></div></div>`).join('')}</div>
- <p class="bookHint">الباقي = قيمة البداية + توريدات المخزن − مبيعات الورديات المسجّلة يدويًا. فواتير الكاشير لا تدخل في حساب المحل.</p>`+
+ <p class="bookHint">الباقي = قيمة البداية + التوريدات وأرصدة الأصناف الجديدة − مبيعات الورديات. الوردية تخصم قيمة فقط ولا تغيّر كميات الأصناف.</p>`+
  debtPanel()+panel('سجل المحل',filter,`<div class="bookSummary">
  <span>${bookDay?'ورديات اليوم المحدد':'كل الورديات'} <b>${shifts.length}</b></span>
- <span>التوريدات <b>${cash(incoming)}</b></span><span>المبيعات <b>${cash(sales)}</b></span></div>`+
+ <span>التوريدات والإضافات <b>${cash(incoming)}</b></span><span>المبيعات <b>${cash(sales)}</b></span></div>`+
  table(['التاريخ / المسجّل','الحركة','بضاعة مضافة','المبيعات','الباقي بعدها',...(admin()?['']:[])],entries)+
  (rows.length>bookLimit?btn('bookMore','عرض المزيد','','btn ghost'):''),'bookLog')
 }
@@ -998,12 +1013,12 @@ function accounts(){
 function packLabel(p){
  return esc(quantityText(p.packSize,p.baseUnit||p.unit))
 }
-function stockBreakdown(p){
- if(!p.packSize||p.stock<0)return ''
+function stockBreakdown(p,stock=p.stock){
+ if(!p.packSize)return quantityLabel(stock,p.unit)
  const size=p.packSize*1000
- const cartons=Math.floor(p.stock/size),remaining=p.stock%size
- if(!cartons)return ''
- return `<small class="stockPack">${quantityText(cartons,'كرتونة')}${remaining?' + '+quantityLabel(remaining,p.unit):''}</small>`
+ const cartons=Math.floor(Math.abs(stock)/size),remaining=Math.abs(stock)%size
+ const text=quantityText(cartons,'كرتونة')+(remaining?' + '+quantityLabel(remaining,p.unit):'')
+ return stock<0?'عجز ('+text+')':text
 }
 function unitSwitcher(){
  if(!isSale())return ''
@@ -1400,6 +1415,8 @@ function editProduct(id,focusPack=false,scanned=''){
  const unitNote=id&&!hasUnitName(p.unit)?`<p class="scanNote">الوحدة القديمة «${esc(p.unit)}» رقم. تظهر مؤقتًا كقطعة. راجع اسم الوحدة قبل الحفظ، فالكمية لن تتغيّر.</p>`:''
  dialog(id?'تعديل الصنف':'إضافة صنف',`${unitNote}<input type="hidden" name="id" value="${esc(id)}"><div class="fields">
  ${field('اسم الصنف','name',p.name,'text','required autofocus')+barcodeField(id?'الباركود الأساسي':'الباركود','code',p.code)}
+ ${!id&&has('storeBook')?`<label>مكان رصيد البداية<select name="location" required>${options(stockPlaces,filter==='shop'?'shop':'warehouse')}</select>
+ <small class="hint">اختيار المحل يضيف قيمة الرصيد بسعر القطاعي لحساب المحل. لا تكرّر بضاعة محسوبة في جرد البداية.</small></label>`:''}
  ${field('القسم','category',p.category||'بقالة','text','required list="categories"')}<datalist id="categories">${[...new Set(m.products.map(p=>p.category))].map(c=>`<option>${esc(c)}</option>`).join('')}</datalist>
  ${id?field('وحدة المخزون','unit',unitName(p.unit),'text','readonly'):`<label>وحدة المخزون<select name="unit" required>
  <option value="" disabled selected>اختر قطعة أو كرتونة</option><option>قطعة</option><option>كرتونة</option></select></label>`}</div>
@@ -1485,7 +1502,8 @@ function productEvent(d){
  const current=m.goods.get(d.id)
  if(d.id&&!current)throw Error('الصنف غير متاح')
  if(!current&&!['قطعة','كرتونة'].includes(d.unit))throw Error('اختر وحدة المخزون')
- const basic={key:d.id||uid(),name:d.name.trim(),category:d.category.trim(),expiry:d.expiry}
+ const basic={key:d.id||uid(),name:d.name.trim(),category:d.category.trim(),expiry:d.expiry,
+  ...(!current&&d.location==='shop'?{location:'shop',businessDay:daysAgo(0)}:{})}
  if(!current&&d.unit==='كرتونة'){
    const values=cartonValues(d)
    const code=d.packCode.trim(),packCode=d.code.trim()
@@ -2492,6 +2510,7 @@ document.addEventListener('submit',async e=>{
   modal.close()
   if(type==='storeBook'){bookDay='';bookLimit=40}
   if(type==='party'&&isPos()){parties[view]=event.key;saveDesk()}
+  if(type==='product'&&!d.id&&view==='stock'&&stockPlaces.some(([key])=>filter===key))filter=event.location||'warehouse'
   if(type==='invoice'){setDraft(view,freshDraft());saveDesk();query=''}
   render()
   if(type==='product'&&view==='buy'&&form.dataset.resumePurchase==='yes'){

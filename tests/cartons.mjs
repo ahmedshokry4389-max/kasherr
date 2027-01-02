@@ -196,6 +196,7 @@ try{
  await fill('code','9992')
  assert.equal(await p.inputValue(unit),'')
  assert.deepEqual(await p.locator(unit+' option:enabled').allTextContents(),['قطعة','كرتونة'])
+ await p.selectOption('dialog [name=location]','shop')
  await submit()
  assert.ok(await p.isVisible(unit))
  await p.selectOption(unit,'قطعة')
@@ -221,10 +222,18 @@ try{
  const saved=await p.evaluate(async()=>{
    const db=await import('/storage.js')
    const item=db.snapshot().products.find(p=>p.code==='9991')
-   return [item.packCode,item.unit,item.stock,item.min,item.cost,item.price,item.wholesale,item.lots[0].value,item.packCost,item.packPrice,item.packWholesale]
+   return [item.packCode,item.unit,item.stock,item.min,item.cost,item.price,item.wholesale,item.shopStock,item.packCost,item.packPrice,item.packWholesale,db.snapshot().storeBook.at(-1).amount]
  })
- assert.deepEqual(saved,['9992','قطعة',36000,12000,833,1000,900,30000,10000,12000,10800])
+ assert.deepEqual(saved,['9992','قطعة',0,12000,833,1000,900,36000,10000,12000,10800,36000])
  await nav('stock');await p.fill('#query','9991')
+ await p.selectOption('#filter','warehouse')
+ assert.equal(await p.locator('#results tbody tr').count(),0)
+ await p.selectOption('#filter','shop')
+ const row=p.locator('#results tbody tr').first()
+ assert.match(await row.innerText(),/المحل/)
+ assert.match(await row.locator('td').nth(3).innerText(),/3 كراتين/)
+ assert.match(await row.locator('td').nth(4).innerText(),/100\.00/)
+ assert.match(await row.locator('td').nth(5).innerText(),/120\.00[\s\S]*108\.00/)
  await p.screenshot({path:'test-results/stock-with-balance.png'})
  await button('deleteProduct')
  assert.match(await p.innerText('dialog'),/صفر/)
@@ -233,6 +242,11 @@ try{
  await nav('buy');await scan('9992')
  await choose('carton',2)
  assert.match(await p.innerText('.checkout'),/200.00/)
+ await checkout()
+ assert.deepEqual(await p.evaluate(async()=>{
+  const item=(await import('/storage.js')).snapshot().products.find(p=>p.code==='9991')
+  return [item.stock,item.shopStock]
+ }),[24000,36000])
  await nav('sale')
  await scan('9991');await scan('9992')
  assert.match(await p.innerText('.checkout'),/250.00/)
