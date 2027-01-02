@@ -277,7 +277,8 @@ export function valid(e){
       typeof e.code==='string'&&e.code.length<=100&&[e.price,e.cost,e.min,e.open].every(num)&&validPackaging(e)
     case 'party':return str(e.key)&&str(e.name)&&typeof e.phone==='string'&&e.phone.length<=100&&['customer','supplier'].includes(e.kind)
     case 'sale':case 'buy':
-      return array(e.lines)&&e.lines.every(l=>validLine(l)&&(e.v===2?validInvoiceQty(l,e.type==='sale'):!l.packSize||l.qty%1000===0))&&
+      return array(e.lines)&&e.lines.every(l=>validLine(l)&&(l.savePrice===undefined||
+        l.savePrice===true&&e.type==='sale'&&!historical(e)&&str(l.priceRev))&&(e.v===2?validInvoiceQty(l,e.type==='sale'):!l.packSize||l.qty%1000===0))&&
         validPayment(e)&&(!historical(e)||validHistory(e))
     case 'count':return str(e.key)&&Number.isSafeInteger(e.before)&&num(Math.abs(e.before))&&num(e.after)
     case 'pastInvoice':return validHistory(e)
@@ -312,6 +313,7 @@ export function authorize(m,e,verify){
   ensure(right&&can(actor,right),'لا تملك صلاحية تنفيذ هذه الحركة')
   if(e.type==='sale'){
     ensure(e.shift,'افتح وردية قبل البيع')
+    ensure(!e.lines.some(l=>l.savePrice)||can(actor,'price'),'ليست لديك صلاحية تثبيت سعر البيع')
     ensure(!(e.discount||e.discountRate)||can(actor,'price'),'ليست لديك صلاحية خصم الفاتورة')
     ensure(e.paid===total(e.lines)-(e.discount||0)||can(actor,'credit'),'البيع الآجل غير مسموح لهذا الحساب')
     ensure(e.lines.every(l=>{
@@ -437,6 +439,29 @@ function audit(m,e,subject,changes){
 }
 function diff(old,next,keys){
   return keys.filter(k=>JSON.stringify(old?.[k]??'')!==JSON.stringify(next[k]??'')).map(k=>[k,old?.[k],next[k]])
+}
+// Commit selected prices with the sale, after costing every line at the old revision.
+function saveSalePrices(m,e){
+  const updates=new Map()
+  for(const [index,l] of e.lines.entries()){
+    if(!l.savePrice)continue
+    const p=m.goods.get(l.key)
+    if(p.id!==l.priceRev||(l.packSize?l.packSize!==p.packSize||l.baseUnit!==p.unit:l.unit!==p.unit)){
+      issue(m,e,'تغيّرت بيانات الصنف ولم يُثبّت سعر البيع · '+p.name)
+      continue
+    }
+    const field=l.packSize?(l.wholesale?'packWholesale':'packPrice'):(l.wholesale?'wholesale':'price')
+    if(!updates.has(p))updates.set(p,{id:e.id+'-'+index,prices:{}})
+    const {prices}=updates.get(p)
+    ensure(prices[field]===undefined||prices[field]===l.price,'اختر سعرًا واحدًا لتثبيته لنفس الصنف والوحدة')
+    prices[field]=l.price
+  }
+  for(const [p,{id,prices}] of updates){
+    audit(m,e,p.name,diff(p,prices,Object.keys(prices)))
+    Object.assign(p,prices,{id})
+    const {key,unit,price,wholesale,packSize,packPrice,packWholesale}=p
+    m.versions.set(id,{id,key,unit,price,wholesale,packSize,packPrice,packWholesale})
+  }
 }
 function product(m,e){
   const prev=m.goods.get(e.key)
@@ -730,6 +755,7 @@ function apply(m,e,verify){
         purchases.set(l.key,entry)
       }
     }
+    if(sale)saveSalePrices(m,e)
     for(const [key,buy] of purchases){
       const p=goods.get(key),old={cost:p.cost,packCost:p.packCost}
       row.beforeQuotes.set(key,old)

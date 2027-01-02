@@ -1481,6 +1481,21 @@ function previewCredit(input){
  const error=input.value===''||!input.validity.valid||paid<=0?'أدخل مبلغًا أكبر من صفر وأقل من الإجمالي':''
  $('#creditDue').innerHTML=paid>=sum?'للدفع بالكامل اختر نقدي':error||cash(sum-paid)
 }
+function priceOptions(){
+ if(oldBill())return ''
+ if(!isSale())return cart().some(l=>l.price!==unitPrice(m.goods.get(l.key),!!l.packSize,false))||invoiceDiscount()?
+  '<div class="notice">عند الحفظ تتحدّث تكلفة الأصناف في المخزن بصافي الشراء بعد الخصم. أسعار البيع تظل كما هي.</div>':''
+ if(!has('price'))return ''
+ const options=cart().map((l,i)=>{
+  const p=m.goods.get(l.key),before=unitPrice(p,!!l.packSize,true,l.wholesale)
+  if(before===l.price||l.packSize&&l.packSize!==p.packSize)return ''
+  return `<label class="rightOption"><input type="checkbox" name="savePrice${i}" data-revision="${esc(p.id)}">
+   <span>${esc(l.name)} · ${esc(l.unit)} · ${l.wholesale?'جملة':'قطاعي'}
+   <br>من ${before==null?'غير محدد':cash(before)} إلى ${cash(l.price)}</span></label>`
+ }).join('')
+ return options?`<div class="stack"><strong>تثبيت سعر البيع في المخزن</strong>
+ <small>حدّد الأصناف لتثبيت سعرها قبل خصم الفاتورة. باقي التغييرات لهذه الفاتورة فقط.</small>${options}</div>`:''
+}
 function checkout(print=false){
  saveDesk()
  assertAvailable(cart())
@@ -1494,7 +1509,7 @@ function checkout(print=false){
   ${cart().some(l=>l.packSize)?table(['الصنف','الكمية','الإجمالي'],cart().map(l=>[esc(l.name),invoiceQty(l),cash(lineTotal(l.price,l.qty))])):''}
  ${invoiceDiscount()?`<p>إجمالي الأصناف ${cash(total(cart()))} · ${discountTitle(desks[view].active.discountRate)} ${cash(invoiceDiscount())}</p>`:''}
  <div class="total">الإجمالي <b>${cash(n)}</b></div>
- ${costWarning()}${paymentFields(n)}`,'invoice',print?'تأكيد وحفظ وطباعة':'تأكيد وحفظ')
+ ${priceOptions()}${costWarning()}${paymentFields(n)}`,'invoice',print?'تأكيد وحفظ وطباعة':'تأكيد وحفظ')
  const paid=modal.querySelector('[name=paid]')
  if(paid?.value)previewCredit(paid)
  if(print)modal.querySelector('form').dataset.print='yes'
@@ -2392,6 +2407,14 @@ document.addEventListener('submit',async e=>{
     break
    case 'invoice':{
     const lines=structuredClone(cart()),sum=total(lines)-invoiceDiscount()
+    for(const [i,line] of lines.entries()){
+     delete line.savePrice
+     if(!isSale()||!has('price')||oldBill()||d['savePrice'+i]!=='on')continue
+     const revision=form.elements['savePrice'+i].dataset.revision
+     if(m.goods.get(line.key)?.id!==revision)throw Error('تغيّرت بيانات الصنف. أغلق التأكيد وراجع الفاتورة')
+     line.priceRev=revision
+     line.savePrice=true
+    }
     // A draft may predate the owner's correction of a numeric label to "قطعة".
     for(const line of lines){
      const field=line.packSize?'baseUnit':'unit'

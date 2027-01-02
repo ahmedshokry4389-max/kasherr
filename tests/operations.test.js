@@ -14,6 +14,20 @@ const customer=stamp('party',{key:'c',name:'عميل',phone:'',kind:'customer'})
 const vendor=stamp('party',{key:'v',name:'مورد',phone:'',kind:'supplier'})
 const line={key:'p',name:'جبنة',unit:'كجم',price:1235,cost:765,qty:1000}
 const sale=stamp('sale',{lines:[line],paid:600,party:'c'})
+test('saved prices follow the sale unit and tier, ignore invoice discount and protect newer revisions',()=>{
+ const p={...item,unit:'قطعة',packSize:2,packPrice:2400,wholesale:1100,packWholesale:2100,open:20000}
+ const single={...line,unit:p.unit,priceRev:p.id,price:1300,savePrice:true}
+ const bulk={...single,packSize:2,unit:'كرتونة',baseUnit:p.unit,price:2150,wholesale:true}
+ const e=stamp('sale',{party:'',lines:[single,bulk],method:'cash',discount:50,paid:3400})
+ const m=project([p,e]),updated=m.goods.get(p.key)
+ assert.deepEqual([updated.price,updated.packPrice,updated.wholesale,updated.packWholesale,updated.cost],[1300,2400,1100,2150,p.cost])
+ assert.equal(m.versions.get(updated.id).price,1300)
+ assert.equal(m.versions.get(p.id).price,1235)
+ const late=stamp('sale',{party:'',lines:[{...single,price:1400}],paid:1400})
+ const next=project([p,e,late])
+ assert.equal(next.goods.get(p.key).price,1300)
+ assert.ok(next.issues.has(late.id))
+})
 function refund(events,source,qty){
  const m=project(events)
  const items=[{index:0,before:m.invoices.get(source.id).returned[0],qty}]
