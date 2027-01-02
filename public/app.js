@@ -1415,8 +1415,6 @@ function editProduct(id,focusPack=false,scanned=''){
  const unitNote=id&&!hasUnitName(p.unit)?`<p class="scanNote">الوحدة القديمة «${esc(p.unit)}» رقم. تظهر مؤقتًا كقطعة. راجع اسم الوحدة قبل الحفظ، فالكمية لن تتغيّر.</p>`:''
  dialog(id?'تعديل الصنف':'إضافة صنف',`${unitNote}<input type="hidden" name="id" value="${esc(id)}"><div class="fields">
  ${field('اسم الصنف','name',p.name,'text','required autofocus')+barcodeField(id?'الباركود الأساسي':'الباركود','code',p.code)}
- ${!id&&has('storeBook')?`<label>مكان رصيد البداية<select name="location" required>${options(stockPlaces,filter==='shop'?'shop':'warehouse')}</select>
- <small class="hint">اختيار المحل يضيف قيمة الرصيد بسعر القطاعي لحساب المحل. لا تكرّر بضاعة محسوبة في جرد البداية.</small></label>`:''}
  ${field('القسم','category',p.category||'بقالة','text','required list="categories"')}<datalist id="categories">${[...new Set(m.products.map(p=>p.category))].map(c=>`<option>${esc(c)}</option>`).join('')}</datalist>
  ${id?field('وحدة المخزون','unit',unitName(p.unit),'text','readonly'):`<label>وحدة المخزون<select name="unit" required>
  <option value="" disabled selected>اختر قطعة أو كرتونة</option><option>قطعة</option><option>كرتونة</option></select></label>`}</div>
@@ -1449,7 +1447,7 @@ function pieceFields(p,editing){
  ${number('تكلفة ال'+label,'cost',(p.cost||0)/100)+number('سعر القطاعي لل'+label,'price',(p.price||0)/100)}
  ${field('سعر الجملة لل'+label,'wholesale',p.wholesale!=null?p.wholesale/100:'','number','min="0" step=".01" placeholder="اختياري"')}
  ${field('انتهاء صلاحية رصيد البداية','expiry',p.expiry,'date')}
- ${editing?'':number('رصيد أول المدة بالقطع','open',0,step)}${number(unit==='قطعة'?'حد التنبيه بالقطع':'حد التنبيه بالوحدة','min',qty(p.min??5000),step)}</div>
+ ${editing?'':number('رصيد المخازن بالقطع','open',0,step)}${number(unit==='قطعة'?'حد التنبيه بالقطع':'حد التنبيه بالوحدة','min',qty(p.min??5000),step)}</div>
  <fieldset class="packFields"><legend>${icon('boxes',18)} البيع والشراء بالكرتونة</legend>
  <small class="hint">حدّد عدد القطع لتفعيل الكرتونة. تُحسب التكلفة والقطاعي تلقائيًا لو تركتهما فارغين. سجّل كل سعر جملة على حدة.</small>
  <div class="fields">${field('عدد القطع في الكرتونة','packSize',p.packSize,'number','min="2" max="1000000" step="1" placeholder="مثال 12"')}
@@ -1465,7 +1463,7 @@ function cartonFields(){
  ${number('تكلفة الكرتونة','packCost','')+number('سعر القطاعي للكرتونة','packPrice','')}
  ${field('سعر الجملة للكرتونة','packWholesale','','number','min="0" step=".01" placeholder="اختياري"')}
  ${field('انتهاء صلاحية رصيد البداية','expiry','','date')}
- ${number('رصيد أول المدة بالكراتين','open',0,1)+number('حد التنبيه بالكراتين','min',0,1)}
+ ${number('رصيد المخازن بالكراتين','open',0,1)+number('حد التنبيه بالكراتين','min',0,1)}
  </div><section class="cartonPreview" aria-live="polite"></section>`
 }
 function cartonValues(d){
@@ -1502,8 +1500,7 @@ function productEvent(d){
  const current=m.goods.get(d.id)
  if(d.id&&!current)throw Error('الصنف غير متاح')
  if(!current&&!['قطعة','كرتونة'].includes(d.unit))throw Error('اختر وحدة المخزون')
- const basic={key:d.id||uid(),name:d.name.trim(),category:d.category.trim(),expiry:d.expiry,
-  ...(!current&&d.location==='shop'?{location:'shop',businessDay:daysAgo(0)}:{})}
+ const basic={key:d.id||uid(),name:d.name.trim(),category:d.category.trim(),expiry:d.expiry}
  if(!current&&d.unit==='كرتونة'){
    const values=cartonValues(d)
    const code=d.packCode.trim(),packCode=d.code.trim()
@@ -2510,7 +2507,7 @@ document.addEventListener('submit',async e=>{
   modal.close()
   if(type==='storeBook'){bookDay='';bookLimit=40}
   if(type==='party'&&isPos()){parties[view]=event.key;saveDesk()}
-  if(type==='product'&&!d.id&&view==='stock'&&stockPlaces.some(([key])=>filter===key))filter=event.location||'warehouse'
+  if(type==='product'&&!d.id&&view==='stock'&&filter==='shop')filter='warehouse'
   if(type==='invoice'){setDraft(view,freshDraft());saveDesk();query=''}
   render()
   if(type==='product'&&view==='buy'&&form.dataset.resumePurchase==='yes'){
